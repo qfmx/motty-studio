@@ -129,10 +129,18 @@ func checkDisconnect(t *testing.T, request wireMessage, terminate bool) {
 	}
 }
 
+func pointsAt(lines ...int) []SourceBreakpoint {
+	points := make([]SourceBreakpoint, len(lines))
+	for i, line := range lines {
+		points[i].Line = line
+	}
+	return points
+}
+
 func TestLaunchConfigurationPrecedesLaunchResponse(t *testing.T) {
 	s, p := startPair(t, Config{AdapterID: "fake", Mode: Launch,
 		Arguments: json.RawMessage(`{"program":"fixture"}`), Breakpoints: []SourceBreakpoints{
-			{Path: "中文 main.go", Lines: []int{8, 3, 8}}, {Path: "empty.go"},
+			{Path: "中文 main.go", Points: pointsAt(8, 3, 8)}, {Path: "empty.go"},
 		}})
 	init := p.get("request", "initialize")
 	if !strings.Contains(string(init.Arguments), `"linesStartAt1":true`) {
@@ -183,7 +191,7 @@ func TestLaunchConfigurationPrecedesLaunchResponse(t *testing.T) {
 
 func TestReplaceBreakpointsAcrossStops(t *testing.T) {
 	s, p := startPair(t, Config{AdapterID: "fake", Mode: Launch, Breakpoints: []SourceBreakpoints{
-		{Path: "a.go", Lines: []int{4}}, {Path: "b.go", Lines: []int{5}},
+		{Path: "a.go", Points: pointsAt(4)}, {Path: "b.go", Points: pointsAt(5)},
 	}})
 	p.response(p.get("request", "initialize"), "")
 	p.response(p.get("request", "launch"), "")
@@ -193,7 +201,9 @@ func TestReplaceBreakpointsAcrossStops(t *testing.T) {
 	waitState(t, s, func(state Snapshot) bool { return state.Configured })
 	update := func(lines ...int) <-chan error {
 		done := make(chan error, 1)
-		go func() { done <- s.SetBreakpoints(t.Context(), SourceBreakpoints{Path: "a.go", Lines: lines}) }()
+		go func() {
+			done <- s.SetBreakpoints(t.Context(), SourceBreakpoints{Path: "a.go", Points: pointsAt(lines...)})
+		}()
 		return done
 	}
 	done := update(8, 2, 2)
@@ -389,4 +399,80 @@ func TestStartupDeadlineAndBrokenTransport(t *testing.T) {
 			t.Fatalf("abrupt EOF = %+v", final)
 		}
 	})
+}
+
+func TestDynamicBreakpointSourcesAndAdapterEvents(t *testing.T) {
+	s, p := runningPair(t, Launch)
+	if err := s.SetBreakpoints(t.Context(), SourceBreakpoints{Points: pointsAt(2)}); !errors.Is(err, ErrState) {
+		t.Fatalf("empty path: %v", err)
+	}
+	update := func(path string, points []SourceBreakpoint, body string) {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- s.SetBreakpoints(t.Context(), SourceBreakpoints{Path: path, Points: points}) }()
+		req := p.get("request", "setBreakpoints")
+		if !strings.Contains(string(req.Arguments), `"path":"`+path+`"`) {
+			t.Fatal(string(req.Arguments))
+		}
+		if path == "b.go" && len(points) > 0 {
+			p.event("breakpoint", `{"reason":"new","breakpoint":{"id":30,"verified":true}}`)
+		}
+		p.response(req, body)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	update("a.go", pointsAt(2), `{"breakpoints":[{"id":10,"verified":true,"source":{"path":"b.go"},"line":3}]}`)
+	p.event("breakpoint", `{"reason":"new","breakpoint":{"id":20,"verified":true}}`)
+	update("b.go", pointsAt(2), `{"breakpoints":[{"id":30,"verified":true}]}`)
+	p.event("breakpoint", `{"reason":"changed","breakpoint":{"id":10,"verified":true,"line":4}}`)
+	state := waitState(t, s, func(state Snapshot) bool { return state.Breakpoints[0].Line == 4 })
+	if len(state.Breakpoints) != 3 || state.Breakpoints[0].RequestedPath != "a.go" || state.Breakpoints[0].Path != "b.go" {
+		t.Fatal(state.Breakpoints)
+	}
+	update("a.go", nil, `{"breakpoints":[]}`)
+	got := s.Snapshot().Breakpoints
+	if len(got) != 2 || got[0].ID != 20 || got[1].ID != 30 || got[1].RequestedPath != "b.go" {
+		t.Fatal(got)
+	}
+	update("b.go", nil, `{"breakpoints":[]}`)
+	if got := s.Snapshot().Breakpoints; len(got) != 1 || got[0].ID != 20 {
+		t.Fatal(got)
+	}
+}
+
+func TestBreakpointDefinitionsAreDetached(t *testing.T) {
+	src := SourceBreakpoints{Path: "a.go", Points: []SourceBreakpoint{{Line: 3, Condition: "x > 0"}, {Line: 1, LogMessage: "{x}"}}}
+	cfg, err := prepare(Config{Mode: Launch, AdapterID: "test", Breakpoints: []SourceBreakpoints{src}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.Points[0].Line = 10
+	args, err := json.Marshal(breakpointArgs(cfg.Breakpoints[0]))
+	if err != nil || string(args) != `{"source":{"path":"a.go"},"breakpoints":[{"line":1,"logMessage":"{x}"},{"line":3,"condition":"x \u003e 0"}]}` {
+		t.Fatalf("%s: %v", args, err)
+	}
+	if _, err := normalizePoints([]SourceBreakpoint{{Line: 2}, {Line: 2, Condition: "x"}}); err == nil {
+		t.Fatal("conflicting definitions accepted")
+	}
+}
+
+func TestDynamicSourceLimitAndMalformedReply(t *testing.T) {
+	s, p := runningPair(t, Launch)
+	points := make([]SourceBreakpoint, MaxBreakpoints+1)
+	for i := range points {
+		points[i].Line = i + 1
+	}
+	if err := s.SetBreakpoints(t.Context(), SourceBreakpoints{Path: "large.go", Points: points}); err == nil {
+		t.Fatal("exceeded breakpoint limit")
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.SetBreakpoints(t.Context(), SourceBreakpoints{Path: "new.go", Points: pointsAt(7)}) }()
+	p.response(p.get("request", "setBreakpoints"), `{"breakpoints":[]}`)
+	if err := <-done; err == nil {
+		t.Fatal("accepted mismatched response")
+	}
+	if got := s.Snapshot().Breakpoints; len(got) != 0 {
+		t.Fatal(got)
+	}
 }

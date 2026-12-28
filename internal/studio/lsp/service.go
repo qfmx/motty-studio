@@ -34,11 +34,12 @@ var (
 // are passed directly (no shell); Env adds tool-specific environment entries.
 // A Service is one workspace/language session and tracks Studio's active file.
 type Config struct {
-	Command string
-	Args    []string
-	Root    string
-	Env     []string
-	Wake    func() // optional nonblocking notifier for status and diagnostics
+	Command         string
+	Args            []string
+	Root            string
+	DefinitionRoots []string // navigation only; not advertised or synchronized
+	Env             []string
+	Wake            func() // optional nonblocking notifier for status and diagnostics
 }
 
 // DocumentID is scoped to one Service. Instance changes when a file is reopened;
@@ -134,6 +135,20 @@ func Start(ctx context.Context, config Config) (*Service, error) {
 	if err != nil || !info.IsDir() {
 		return nil, errors.New("LSP workspace is not a directory")
 	}
+	config.DefinitionRoots = slices.Clone(config.DefinitionRoots)
+	for i, dir := range config.DefinitionRoots {
+		if !filepath.IsAbs(dir) {
+			return nil, errors.New("LSP definition directories must be absolute")
+		}
+		canonical, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return nil, fmt.Errorf("resolve LSP definition directory: %w", err)
+		}
+		if info, err := os.Stat(canonical); err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("invalid LSP definition directory: %s", dir)
+		}
+		config.DefinitionRoots[i] = canonical
+	}
 	rootURI, err := FileURI(root)
 	if err != nil {
 		return nil, err
@@ -168,11 +183,25 @@ func (s *Service) Saved(doc Document) { s.submit(doc, true) }
 
 // ContainsPath is a lexical workspace check for an already canonical path.
 func (s *Service) ContainsPath(path string) bool {
+	return withinRoot(s.config.Root, path)
+}
+
+// CanOpenDefinition must not be used to authorize didOpen, edits or requests.
+func (s *Service) CanOpenDefinition(path string) bool {
+	if !strings.EqualFold(filepath.Ext(path), ".go") {
+		return false
+	}
+	return s.ContainsPath(path) || slices.ContainsFunc(s.config.DefinitionRoots, func(root string) bool {
+		return withinRoot(root, path)
+	})
+}
+
+func withinRoot(root, path string) bool {
 	if !filepath.IsAbs(path) {
 		return false
 	}
-	rel, err := filepath.Rel(s.config.Root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	rel, err := filepath.Rel(root, path)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 func (s *Service) submit(doc Document, save bool) {

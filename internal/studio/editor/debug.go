@@ -14,10 +14,12 @@ const (
 	BreakpointPending BreakpointState = iota
 	BreakpointVerified
 	BreakpointRejected
+	BreakpointDisabled
 )
 
 // Breakpoint uses a one-based source line, as DAP does by default.
 type Breakpoint struct {
+	ID        int // stable workspace identity; zero until assigned by the owner
 	Line      int
 	State     BreakpointState
 	BoundLine int // nonzero only if the adapter moved the breakpoint
@@ -79,7 +81,9 @@ func (s *Editor) syncDebug() {
 	}
 	d.execution = 0
 	for i := range d.breakpoints {
-		d.breakpoints[i].State, d.breakpoints[i].BoundLine = BreakpointPending, 0
+		if d.breakpoints[i].State != BreakpointDisabled {
+			d.breakpoints[i].State, d.breakpoints[i].BoundLine = BreakpointPending, 0
+		}
 	}
 }
 
@@ -158,6 +162,13 @@ func (s *Editor) Breakpoints() []Breakpoint {
 	return slices.Clone(s.debug.breakpoints)
 }
 
+// ProjectBreakpoints replaces the sorted gutter projection without reporting
+// a user edit. The workspace owns the definitions, not this backing array.
+func (s *Editor) ProjectBreakpoints(points []Breakpoint) {
+	s.syncDebug()
+	s.debug.breakpoints = append(s.debug.breakpoints[:0], points...)
+}
+
 // SetBreakpointState applies an adapter status to an existing requested line.
 func (s *Editor) SetBreakpointState(line int, state BreakpointState) bool {
 	return s.SetBreakpointBinding(line, line, state)
@@ -169,7 +180,7 @@ func (s *Editor) SetBreakpointBinding(line, actual int, state BreakpointState) b
 	if !ok || state > BreakpointRejected {
 		return false
 	}
-	bp := Breakpoint{Line: line, State: state}
+	bp := Breakpoint{ID: s.debug.breakpoints[i].ID, Line: line, State: state}
 	if state == BreakpointVerified && actual != line {
 		if actual < 1 || actual > text.LineCount(s.buffer.CommittedString()) {
 			bp.State = BreakpointRejected

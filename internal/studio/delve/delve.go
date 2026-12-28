@@ -74,9 +74,42 @@ func (c Config) CanDebug(path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
+// Source is a detached set for one saved file. An empty set clears an
+// existing source and needs no file contents, even if the file disappeared.
+type Source struct {
+	dap.SourceBreakpoints
+	Stamp document.Stamp
+}
+
+func (c Config) CheckSource(s Source) error {
+	if !c.CanDebug(s.Path) {
+		return errors.New("outside the trusted Go source scope")
+	}
+	if len(s.Points) == 0 {
+		return nil
+	}
+	if err := s.Stamp.Check(s.Path); err != nil {
+		return err
+	}
+	for _, point := range s.Points {
+		if point.Line < 1 || point.Line > s.Stamp.Lines() {
+			return errors.New("breakpoint outside source")
+		}
+	}
+	return nil
+}
+
+// InvalidSources is returned before starting Delve, so the user can decide
+// whether to skip stale or out-of-scope breakpoints for this session.
+type InvalidSources map[string]string
+
+func (e InvalidSources) Error() string {
+	return fmt.Sprintf("Review breakpoints in %d file(s) before starting.", len(e))
+}
+
 // Start runs off the window thread. The context owns both the initial dial-in
 // and the session, including a cancellation during the Go build.
-func (c Config) Start(ctx context.Context, file document.Version, lines []int, wake func()) (*dap.Session, error) {
+func (c Config) Start(ctx context.Context, file document.Version, sources []Source, wake func()) (*dap.Session, error) {
 	if !c.CanDebug(file.Path()) {
 		return nil, errors.New("open a Go source in the trusted debug source tree")
 	}
@@ -92,6 +125,21 @@ func (c Config) Start(ctx context.Context, file document.Version, lines []int, w
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	invalid := InvalidSources{}
+	sets := make([]dap.SourceBreakpoints, 0, len(sources))
+	for _, source := range sources {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := c.CheckSource(source); err != nil {
+			invalid[source.Path] = err.Error()
+			continue
+		}
+		sets = append(sets, source.SourceBreakpoints)
+	}
+	if len(invalid) > 0 {
+		return nil, invalid
 	}
 	dir, err := os.MkdirTemp("", "motty-studio-dlv-*")
 	if err != nil {
@@ -116,7 +164,7 @@ func (c Config) Start(ctx context.Context, file document.Version, lines []int, w
 	stream.dir = dir
 	session, err := dap.Start(ctx, stream, dap.Config{
 		AdapterID: "go", Mode: dap.Launch, Arguments: args, Wake: wake,
-		Breakpoints:  []dap.SourceBreakpoints{{Path: file.Path(), Lines: lines}},
+		Breakpoints:  sets,
 		StartTimeout: 5 * time.Minute, StopTimeout: 2 * time.Second, AbortPendingLaunch: true,
 	})
 	if err != nil {

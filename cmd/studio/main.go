@@ -23,6 +23,11 @@ func init() {
 func main() {
 	var config lsp.Config
 	var gopls, dlv, debugDir, debugRoot, tags string
+	var sources []string
+	flag.Func("lsp-source", "extra absolute directory for Go definition navigation only (repeatable)", func(path string) error {
+		sources = append(sources, path)
+		return nil
+	})
 	flag.StringVar(&tags, "go-tags", "", "comma-separated build tags for gopls and Delve")
 	flag.StringVar(&debugRoot, "debug-root", "", "absolute trusted Go source tree containing -debug-dir (optional)")
 	flag.StringVar(&dlv, "dlv", "", "absolute path to an installed Delve (requires -debug-dir)")
@@ -35,7 +40,7 @@ func main() {
 		return nil
 	})
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "Usage: studio [options] [file]")
+		fmt.Fprintln(os.Stderr, "Usage: studio [options] [file] | studio <folder>")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -46,6 +51,10 @@ func main() {
 			os.Exit(2)
 		}
 		config = golang.Config(gopls, config.Root)
+		config.DefinitionRoots = sources
+	} else if len(sources) > 0 {
+		flag.Usage()
+		os.Exit(2)
 	}
 	if config.Command != "" || config.Root != "" || len(config.Args) != 0 {
 		if config.Command == "" || config.Root == "" {

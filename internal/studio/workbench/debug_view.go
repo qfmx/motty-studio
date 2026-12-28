@@ -92,7 +92,11 @@ func (w *Workbench) debugStatus() string {
 	case d.state.Stop != nil:
 		status := "Paused: " + d.state.Stop.Reason
 		if f := d.inspection.frame(); f != nil {
-			status += " · " + frameLocation(*f)
+			if f.Source.Path != "" {
+				status += fmt.Sprintf(" · %s:%d", w.sourceLabel(filepath.Clean(f.Source.Path)), f.Line)
+			} else {
+				status += " · " + frameLocation(*f)
+			}
 		}
 		return status
 	case d.state.HasExitCode:
@@ -128,6 +132,12 @@ func (w *Workbench) debugView() {
 				}
 				if button.Clicked() {
 					ui.After(func() { w.runDebugAction(action.command) })
+				}
+			}
+			w.breakpointsButton()
+			if f := d.inspection.frame(); f != nil && f.Source.SourceReference == 0 && f.Line > 0 && d.config.CanDebug(filepath.Clean(f.Source.Path)) && !sameFilePath(filepath.Clean(f.Source.Path), w.doc.Path()) {
+				if ui.Button("Open Source").XSmall().Outline().Disabled(w.files.busy).Tooltip(f.Source.Path).Clicked() {
+					ui.After(func() { w.revealBreakpoint(filepath.Clean(f.Source.Path), f.Line) })
 				}
 			}
 			ui.Text(w.debugStatus()).Grow(1).FontSize(12).Bold().Ellipsis().EllipsisTooltip(true)
@@ -170,10 +180,10 @@ func (w *Workbench) debugConsole() {
 	d := &w.debug
 	ui.Scroll().Grow(1).FillWidth().Children(func() {
 		ui.Column().FillWidth().Children(func() {
-			if d.state.Configured && d.session != nil {
+			if d.state.Configured && d.session != nil && !d.changed && d.update.done == nil {
 				for _, bp := range d.state.Breakpoints {
 					if !bp.Verified {
-						ui.Text(fmt.Sprintf("Unbound breakpoint at line %d: %s", bp.RequestedLine, bp.Message)).FontSize(12).Ellipsis().EllipsisTooltip(true)
+						ui.Text(fmt.Sprintf("Unbound breakpoint at %s:%d: %s", bp.RequestedPath, bp.RequestedLine, bp.Message)).FontSize(12).Ellipsis().EllipsisTooltip(true)
 					}
 				}
 			}

@@ -8,32 +8,17 @@ import (
 
 func (w *Workbench) fileButtons() {
 	busy := w.files.busy
-	if ui.Button("New").Small().Ghost().Tooltip(chordLabel('n')).Disabled(busy).Clicked() {
-		ui.After(w.newDocument)
+	if ui.Button("New").Small().Ghost().Tooltip(w.commandLabel("new")).Disabled(busy).Clicked() {
+		w.command("new")
 	}
-	if ui.Button("Open").Small().Ghost().Tooltip(chordLabel('o')).Disabled(busy).Clicked() {
-		ui.After(w.chooseOpen)
+	if ui.Button("Open").Small().Ghost().Tooltip(w.commandLabel("open")).Disabled(busy).Clicked() {
+		w.command("open")
 	}
-	if ui.Button("Save").Small().Ghost().Tooltip(chordLabel('s')).Disabled(busy).Clicked() {
-		ui.After(func() { w.save(false, nil) })
+	if ui.Button("Save").Small().Ghost().Tooltip(w.commandLabel("save")).Disabled(busy).Clicked() {
+		w.command("save")
 	}
-	if ui.Button("Save As").Small().Ghost().Disabled(busy).Clicked() {
-		ui.After(func() { w.save(true, nil) })
-	}
-}
-
-func (w *Workbench) fileShortcuts() {
-	if ui.Shortcut(ui.Primary, "n") && !w.files.busy {
-		ui.After(w.newDocument)
-	}
-	if ui.Shortcut(ui.Primary, "o") && !w.files.busy {
-		ui.After(w.chooseOpen)
-	}
-	if ui.Shortcut(ui.Primary, "s") && !w.files.busy {
-		ui.After(func() { w.save(false, nil) })
-	}
-	if ui.Shortcut(ui.Primary|ui.Shift, "s") && !w.files.busy {
-		ui.After(func() { w.save(true, nil) })
+	if ui.Button("Save As").Small().Ghost().Tooltip(w.commandLabel("saveAs")).Disabled(busy).Clicked() {
+		w.command("saveAs")
 	}
 }
 

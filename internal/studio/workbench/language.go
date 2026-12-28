@@ -71,15 +71,18 @@ func (w *Workbench) unobserveSource() {
 }
 
 func (w *Workbench) observeSource() {
-	if w.debug.config != nil || w.language.service != nil {
-		w.doc.OnSourceChanged = func() {
-			w.debugSourceChanged()
-			w.publishSource(false)
+	w.doc.OnBreakpointsChanged = func() { w.captureBreakpoints(true) }
+	w.doc.OnSourceChanged = func() {
+		if w.doc.Composing() {
+			return
 		}
+		// Consume the edit journal before stopDebug resets the gutter bindings.
+		w.trackBreakpointEdits()
+		w.debugSourceChanged()
+		w.publishSource(false)
 	}
 	if w.debug.config != nil {
 		w.doc.OnDebugKey = w.debugKey
-		w.doc.OnBreakpointsChanged = w.debugBreakpointsChanged
 	}
 	if w.language.service != nil {
 		w.doc.OnCompletion = w.requestCompletion
@@ -241,7 +244,7 @@ func (w *Workbench) applyDefinition(reply definitionReply) {
 		return
 	}
 	for _, target := range reply.target {
-		if !service.ContainsPath(target.Path) {
+		if !service.CanOpenDefinition(target.Path) {
 			continue
 		}
 		encoding := reply.result.Encoding
@@ -254,16 +257,16 @@ func (w *Workbench) applyDefinition(reply definitionReply) {
 		}
 		w.replaceEditor("Open Go definition?", func() {
 			w.runFile("Opening definition", func() fileResult {
-				// Resolve links before reading to keep navigation in the opted-in workspace.
+				// Check both the resolved target and the opened version before publishing.
 				path, err := filepath.EvalSymlinks(target.Path)
-				if err != nil || !service.ContainsPath(path) {
+				if err != nil || !service.CanOpenDefinition(path) {
 					return fileResult{err: errors.New("definition target is not in the trusted workspace")}
 				}
 				opened, err := document.Open(path)
 				if err != nil {
 					return fileResult{err: err}
 				}
-				if !service.ContainsPath(opened.Version.Path()) {
+				if !service.CanOpenDefinition(opened.Version.Path()) {
 					return fileResult{err: errors.New("definition target is not in the trusted workspace")}
 				}
 				value := opened.Value

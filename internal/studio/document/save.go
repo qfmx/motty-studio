@@ -91,5 +91,5 @@ func writeVersion(path string, data []byte, mode fs.FileMode, publish func(strin
 	if err := publish(stage); err != nil {
 		return Version{}, err
 	}
-	return Version{path, info, bytes.Clone(data)}, nil
+	return newVersion(path, info, bytes.Clone(data)), nil
 }

@@ -4,28 +4,30 @@ import (
 	"fmt"
 
 	"github.com/vivaui/viva/gfx"
-	"github.com/vivaui/viva/keymap"
 	"github.com/vivaui/viva/ui"
 )
 
 func (w *Workbench) toolbar() {
 	ui.Row().Height(52).PadX(16).Gap(10).Items(ui.Center).Background(ui.PageTheme().Card).Children(func() {
-		ui.Text("Workspace").FontSize(15).Bold()
+		w.fileMenu()
 		w.fileButtons()
+		if ui.PageBounds().Width >= 800 && ui.Button("Settings").Small().Ghost().Tooltip(w.commandLabel("settings")).Disabled(w.files.busy).Clicked() {
+			w.command("settings")
+		}
 		ui.Spacer().Grow(1)
 		projectLabel := "Hide Project"
 		if w.layout.ProjectHidden {
 			projectLabel = "Show Project"
 		}
-		if ui.Button(projectLabel).Small().Outline().Tooltip(chordLabel('b')).Clicked() {
-			w.toggleProject()
+		if ui.Button(projectLabel).Small().Outline().Tooltip(w.commandLabel("toggleProject")).Clicked() {
+			w.command("toggleProject")
 		}
 		toolsLabel := "Hide Tools"
 		if w.layout.ToolsHidden {
 			toolsLabel = "Show Tools"
 		}
-		if ui.Button(toolsLabel).Small().Outline().Tooltip(chordLabel('j')).Clicked() {
-			w.toggleTools()
+		if ui.Button(toolsLabel).Small().Outline().Tooltip(w.commandLabel("toggleTools")).Clicked() {
+			w.command("toggleTools")
 		}
 	})
 	line()
@@ -35,9 +37,8 @@ func (w *Workbench) projectView() {
 	w.panel("project", "Project panel", projectPane).Width(w.project.Pos).
 		Background(ui.PageTheme().Card).Children(func() {
 		paneHeading("Project")
-		ui.Column().Pad(16).Gap(6).Children(func() {
-			ui.Text("No project open").FontSize(13).Bold()
-			ui.Paragraph("The project tree will appear here.", 3).FontSize(12).Muted()
+		ui.Scroll().Grow(1).FillWidth().Children(func() {
+			ui.Column().FillWidth().Pad(14).Gap(7).Children(w.folderPanel)
 		})
 	})
 }
@@ -62,6 +63,10 @@ func (w *Workbench) toolsView() {
 			ui.Tabs(&w.active, tools, func(t tool) string { return t.label }).Fit().Line().FontSize(12)
 		})
 		line()
+		if w.active.id == "debug" && w.bpView.visible {
+			w.breakpointsView()
+			return
+		}
 		if w.active.id == "debug" && w.debug.config != nil {
 			w.debugView()
 			return
@@ -91,6 +96,7 @@ func (w *Workbench) toolsView() {
 func (w *Workbench) debugPreview() {
 	line := w.doc.ExecutionLine()
 	ui.Row().Height(32).Gap(8).Items(ui.Center).Children(func() {
+		w.breakpointsButton()
 		if ui.Button("Preview execution line").Small().Outline().Disabled(w.files.busy).Clicked() {
 			ui.After(w.doc.PreviewExecutionLine)
 		}
@@ -104,20 +110,42 @@ func (w *Workbench) debugPreview() {
 }
 
 func (w *Workbench) statusBar() {
-	focusHint := chordLabel('1')
+	focusHint := w.commandLabel("focusProject") + " / " + w.commandLabel("focusEditor") + " / " + w.commandLabel("focusTools")
 	line()
 	ui.Row().Height(28).PadX(14).Items(ui.Center).Background(ui.PageTheme().Card).Children(func() {
 		status := w.files.status
-		if status == "" {
+		if w.folder.check.done != nil {
+			status = "Checking folder…"
+			if ui.Button("Cancel Check").XSmall().Ghost().Clicked() {
+				ui.After(w.cancelCheck)
+			}
+		}
+		if s := w.folder.current; s != nil {
+			mode := "Restricted"
+			if s.Trusted() {
+				mode = "Trusted"
+			}
+			ui.Text(mode + " · " + s.Root().Name()).FontSize(11).Bold().Ellipsis().EllipsisTooltip(true)
+		} else if status == "" {
 			status = "No active project"
 		}
 		ui.Text(status).Grow(1).FontSize(11).Muted().Ellipsis().EllipsisTooltip(true)
-		ui.Text("Focus: " + focusHint + " / 2 / 3").FontSize(11).Muted()
+		if err := w.bpDisk.err(); err != nil {
+			if ui.Button("Breakpoint warning").XSmall().Ghost().Tooltip(err.Error()).Clicked() {
+				w.active, w.layout.ToolsHidden, w.bpView.visible = toolWithID("debug"), false, true
+			}
+		} else if err := w.prefs.configFile.Err(); err != nil {
+			if ui.Button("Settings warning").XSmall().Ghost().Tooltip(err.Error()).Clicked() {
+				w.command("settings")
+			}
+		} else if err := w.prefs.historyFile.Err(); err != nil {
+			if ui.Button("History warning").XSmall().Ghost().Tooltip(err.Error()).Clicked() {
+				w.command("recent")
+			}
+		} else {
+			ui.Text("Focus: " + focusHint).FontSize(11).Muted()
+		}
 	})
-}
-
-func chordLabel(key byte) string {
-	return (keymap.Chord{Modifiers: ui.Primary, Char: key}).Label()
 }
 
 func paneHeading(label string) {

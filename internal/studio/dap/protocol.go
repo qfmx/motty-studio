@@ -38,15 +38,22 @@ type Capabilities struct {
 	DelayedStackTrace bool `json:"supportsDelayedStackTraceLoading"`
 }
 
+type SourceBreakpoint struct {
+	Line       int    `json:"line"`
+	Condition  string `json:"condition,omitempty"`
+	LogMessage string `json:"logMessage,omitempty"`
+}
+
 type SourceBreakpoints struct {
-	Path  string
-	Lines []int // one-based source lines
+	Path   string
+	Points []SourceBreakpoint
 }
 
 type Breakpoint struct {
 	Path          string
-	RequestedLine int // zero for adapter-created breakpoints
-	Line          int // actual line when reported, otherwise the requested line
+	RequestedPath string // original source, even when the adapter substitutes a path
+	RequestedLine int    // zero for adapter-created breakpoints
+	Line          int    // actual line when reported, otherwise the requested line
 	Verified      bool
 	Message       string
 	ID            int
@@ -125,7 +132,7 @@ type wireBreakpoint struct {
 }
 
 func (w wireBreakpoint) breakpoint(path string, line int) Breakpoint {
-	bp := Breakpoint{Path: path, RequestedLine: line, Line: line, Verified: w.Verified, Message: bounded(w.Message, 512)}
+	bp := Breakpoint{Path: path, RequestedPath: path, RequestedLine: line, Line: line, Verified: w.Verified, Message: bounded(w.Message, 512)}
 	if w.Source != nil && w.Source.Path != "" {
 		bp.Path = w.Source.Path
 	}

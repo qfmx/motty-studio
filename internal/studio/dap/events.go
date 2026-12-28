@@ -104,43 +104,57 @@ func (m *machine) response(msg wireMessage) error {
 	return nil
 }
 
-type lineBreakpoint struct {
-	Line int `json:"line"`
-}
-
 func breakpointArgs(source SourceBreakpoints) any {
-	breakpoints := make([]lineBreakpoint, len(source.Lines))
-	for i, line := range source.Lines {
-		breakpoints[i].Line = line
+	points := source.Points
+	if points == nil {
+		points = []SourceBreakpoint{}
 	}
 	return struct {
-		Source      wireSource       `json:"source"`
-		Breakpoints []lineBreakpoint `json:"breakpoints"`
-	}{wireSource{source.Path}, breakpoints}
+		Source      wireSource         `json:"source"`
+		Breakpoints []SourceBreakpoint `json:"breakpoints"`
+	}{wireSource{source.Path}, points}
 }
 
 func (m *machine) bindBreakpoints(source SourceBreakpoints, raw json.RawMessage) error {
 	var body struct {
 		Breakpoints []wireBreakpoint `json:"breakpoints"`
 	}
-	if json.Unmarshal(raw, &body) != nil || len(body.Breakpoints) != len(source.Lines) {
+	if json.Unmarshal(raw, &body) != nil || body.Breakpoints == nil || len(body.Breakpoints) != len(source.Points) {
 		return errors.New("invalid DAP setBreakpoints result")
 	}
-	bound := make([]Breakpoint, len(source.Lines))
+	// Adapter-created entries can appear before a replacement response. Only
+	// replace this requested source, including any now-claimed adapter IDs.
+	bound := make([]Breakpoint, len(source.Points))
+	ids := make(map[int]bool)
 	for i, bp := range body.Breakpoints {
-		bound[i] = bp.breakpoint(source.Path, source.Lines[i])
-	}
-	base := 0
-	for i, old := range m.config.Breakpoints {
-		if old.Path == source.Path {
-			m.state.Breakpoints = slices.Replace(m.state.Breakpoints, base, base+len(old.Lines), bound...)
-			m.config.Breakpoints[i] = source
-			m.publish()
-			return nil
+		bound[i] = bp.breakpoint(source.Path, source.Points[i].Line)
+		if bp.ID != nil {
+			ids[*bp.ID] = true
 		}
-		base += len(old.Lines)
 	}
-	return ErrState
+	kept := make([]Breakpoint, 0, len(m.state.Breakpoints)+len(bound))
+	at := -1
+	for _, bp := range m.state.Breakpoints {
+		if bp.RequestedPath == source.Path {
+			if at < 0 {
+				at = len(kept)
+			}
+			continue
+		}
+		if bp.RequestedLine == 0 && bp.HasID && ids[bp.ID] {
+			continue
+		}
+		kept = append(kept, bp)
+	}
+	if at < 0 {
+		at = len(kept)
+	}
+	if len(kept)+len(bound) > MaxBreakpoints {
+		return ErrState
+	}
+	m.state.Breakpoints = slices.Insert(kept, at, bound...)
+	m.publish()
+	return nil
 }
 
 func (m *machine) configureNext() error {
@@ -195,7 +209,7 @@ func (m *machine) event(msg wireMessage) error {
 		m.epoch++
 		m.stopID++
 		stop := &Stop{ID: m.stopID, Reason: bounded(body.Reason, 128), Description: bounded(body.Description, 512),
-			AllThreadsStopped: body.AllThreadsStopped, HitBreakpointIDs: slices.Clone(body.HitBreakpointIDs[:min(maxBreakpoints, len(body.HitBreakpointIDs))])}
+			AllThreadsStopped: body.AllThreadsStopped, HitBreakpointIDs: slices.Clone(body.HitBreakpointIDs[:min(MaxBreakpoints, len(body.HitBreakpointIDs))])}
 		if body.ThreadID != nil {
 			stop.ThreadID, stop.HasThread = *body.ThreadID, true
 		}
@@ -276,6 +290,7 @@ func (m *machine) breakpointEvent(raw json.RawMessage) error {
 		switch event.Reason {
 		case "changed", "new":
 			bp := event.Breakpoint.breakpoint(old.Path, old.RequestedLine)
+			bp.RequestedPath = old.RequestedPath
 			if event.Breakpoint.Line <= 0 {
 				bp.Line = old.Line
 			}
@@ -292,7 +307,7 @@ func (m *machine) breakpointEvent(raw json.RawMessage) error {
 		m.publish()
 		return nil
 	}
-	if event.Reason == "new" && len(m.state.Breakpoints) < maxBreakpoints {
+	if event.Reason == "new" && len(m.state.Breakpoints) < MaxBreakpoints {
 		m.state.Breakpoints = append(m.state.Breakpoints, event.Breakpoint.breakpoint("", 0))
 		m.publish()
 	}
@@ -326,8 +341,13 @@ func (m *machine) userRequest(j job) {
 				return
 			}
 		}
-		index := slices.IndexFunc(m.config.Breakpoints, func(bp SourceBreakpoints) bool { return bp.Path == j.source.Path })
-		if index < 0 || len(m.state.Breakpoints)-len(m.config.Breakpoints[index].Lines)+len(j.source.Lines) > maxBreakpoints {
+		count := len(j.source.Points)
+		for _, bp := range m.state.Breakpoints {
+			if bp.RequestedPath != j.source.Path {
+				count++
+			}
+		}
+		if count > MaxBreakpoints {
 			j.reply <- result{err: ErrState}
 			return
 		}

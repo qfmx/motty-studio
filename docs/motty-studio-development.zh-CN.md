@@ -21,6 +21,8 @@ Studio 启动后打开独立的原生工作台；关闭窗口会结束 Studio �
 | 配置根目录 | `%APPDATA%\motty-studio-dev` | `%APPDATA%\motty-studio` |
 | 应用日志 | `%APPDATA%\motty-studio-dev\logs\studio.log` | `%APPDATA%\motty-studio\logs\studio.log` |
 | 布局偏好 | `%APPDATA%\motty-studio-dev\layout.json` | `%APPDATA%\motty-studio\layout.json` |
+| 用户和项目偏好 | `%APPDATA%\motty-studio-dev\settings.json` | `%APPDATA%\motty-studio\settings.json` |
+| 最近与固定项目 | `%APPDATA%\motty-studio-dev\recent.json` | `%APPDATA%\motty-studio\recent.json` |
 | 缓存根目录（预留，尚未创建） | `%LOCALAPPDATA%\motty-studio-dev` | `%LOCALAPPDATA%\motty-studio` |
 
 其他桌面平台通过 Go 的 `os.UserConfigDir()` 和 `os.UserCacheDir()` 解析基目录，使用相同的 Studio 子目录名。Studio 忽略 `MOTTY_DATA_DIR`，不读写 Motty 的配置数据库，也不接入 Motty 的凭据、自动更新或托盘服务。
@@ -67,7 +69,7 @@ Studio 一次编辑一个本地文档。用工具栏 **New / Open / Save / Save 
 go run -tags dev ./cmd/studio "C:\path with spaces\main.go"
 ```
 
-- 支持最大 4 MiB 的 UTF-8 普通文本文件。保存保留 BOM 和已有行的 LF、CRLF 或 CR，包括混合换行；新行用原文件中最常见的换行（并列优先 LF，再 CRLF、CR）。新建和暂存文档默认无 BOM、使用 LF。不支持的编码、二进制文件或超限文件会报错，不会替换当前编辑器内容。
+- 支持最大 12 MiB 的 UTF-8 普通文本文件。超过 4 MiB 的文件最多 20 万行、单行最多 1 MiB，打开和保存使用相同的磁盘字节限制。Go 缓冲区的 UTF-8 / LF 正文超过 4 MiB 时显示 **Large file · syntax and LSP paused**，暂停向语言服务同步该文档，缩小后重新同步；本地词法着色和语法检查仍以 128 KiB 为限。保存保留 BOM 和已有行的 LF、CRLF 或 CR，包括混合换行；新行用原文件中最常见的换行（并列优先 LF，再 CRLF、CR）。新建和暂存文档默认无 BOM、使用 LF。不支持的编码、二进制文件或超限文件会报错，不会替换当前编辑器内容。
 - 文件名后的 `*` 表示有未保存修改。打开其他文件、新建、重新加载或退出时，可以保存后继续、放弃修改或取消。**Save As** 只创建新目标，不覆盖已有文件，即使另一进程在位置选定后创建了它。
 - 保存已有文件前会校验磁盘文件的身份、元数据和字节，并在提交同目录暂存文件前再次核对。检测到文件变化、被移走或被替换时，保存会被拦截，并提供 **Keep Editing / Compare / Reload / Save Copy**。比较是只读观察，最多比较合计 512 KiB 的文本。文件系统的校验和重命名是两个操作，不提供与其他写入者之间的原子 compare-and-swap；当前也不主动监听文件变化。
 
@@ -75,14 +77,14 @@ go run -tags dev ./cmd/studio "C:\path with spaces\main.go"
 
 ## ST-006 大文件基准
 
-[实测基线与复现命令](motty-studio-st-006-benchmark.zh-CN.md)包括 10 万行、100 KiB、无换行超长单行、大段粘贴及 10 MiB 超限对照。当前 4 MiB 文件上限未变。
+[ST-006 实测基线](motty-studio-st-006-benchmark.zh-CN.md)包括 10 万行、100 KiB、无换行超长单行及大段粘贴。当时超限的 10 MiB / 10 万行样例已在 [ST-014 复测](motty-studio-st-014-review.zh-CN.md)。
 
 ## ST-007 断点栏和执行行
 
 - 单击编辑器行号左侧的断点栏可添加或移除断点；编辑区聚焦时也可按 `Ctrl+F8`（macOS 为 `Cmd+F8`）切换光标所在行的断点。断点按源码行而非屏幕行记录。新断点以浅红圆点显示，等待调试器验证；编辑器也支持显示已验证（红色）和无法绑定（灰色）的状态。绑定状态由 [ST-012 的 Delve 会话](#st-012-接入-delve)提供。
 - 点击行号右侧的折叠箭头可开合 Go 的多行花括号块；标题栏的 **A− / A+** 调节编辑器字号。折叠隐藏的断点不会移动到折叠标题行，展开后仍在原源码行。Go 折叠沿用词法扫描的 128 KiB 上限；超过上限仍可滚动、缩放并设置断点。
 - 未配置 Delve 时，把光标放到目标行，在底部 **Debug → Preview execution line** 可预览黄色执行标记；**Clear preview** 清除。执行位置接口会展开覆盖目标的折叠块并滚动到目标行；清除前不会折叠隐藏该行。该预览不运行程序。
-- 标记仅保存在当前打开的编辑器中，更换或重新打开文档时不恢复。普通编辑和撤销会跟踪仍存在的断点行；删除一行会移除该行的断点。提交源码改动后，执行标记清除、存留断点退回待验证。单独增删标记不会把文档标为已修改。
+- [DBG-01](motty-studio-advanced-debugging-plan.zh-CN.md#dbg-01-多文件断点统一管理) 统一管理多文件断点。[DBG-02](motty-studio-advanced-debugging-plan.zh-CN.md#dbg-02-断点持久化) 在关闭项目或退出 Studio 时保存定义，按原工作区范围重新打开后自动恢复，需显式启动调试才能验证。未命名、未选择工作区或范围外的文件仅保留内存标记。普通编辑和撤销会跟踪仍存在的断点行；删除一行会移除该行的断点。提交源码改动后，执行标记清除、存留断点退回待验证。单独增删标记不会把文档标为已修改。
 
 **验收记录**：Viva 无头交互测试覆盖滚轮滚动、嵌套折叠、字号调整后按行号切换断点，执行行展开并滚入可见区，以及两种标记在同一行共存。另验证了文件切换、编辑和撤销、取消 IME 预编辑、文末空白区域不误设断点。十万行样例复跑 100 次滚动，P95 为 0.063 ms，152 B/op、12 allocs/op；该数字为本机无头采样，不是原生呈现耗时。未复测 Windows 多显示器 DPI 切换。
 
@@ -127,7 +129,7 @@ go run -tags dev ./cmd/studio -gopls "$gopls" -lsp-root "$root" "$source"
 ```
 
 - **语义补全**：`Ctrl+Space` 或 `Alt+/`。gopls 使用当前缓冲区，不要求先保存。同一候选带来的源码替换和附加文本编辑（例如导包）可一次撤销；暂不执行候选中的命令或 snippet。服务不可用时仍可使用本地词法补全。
-- **跳转定义**：把光标放在标识符内按 `F12`。支持未保存缓冲区中的定义和可信工作区内的跨包跳转。Studio 目前只保留一个打开的编辑器，离开未保存的文件时沿用 **保存并继续 / 放弃 / 取消** 提示。工作区外的标准库或依赖路径暂不打开。
+- **跳转定义**：把光标放在标识符内按 `F12`。支持未保存缓冲区中的定义和可信工作区内的跨包跳转。Studio 目前只保留一个打开的编辑器，离开未保存的文件时沿用 **保存并继续 / 放弃 / 取消** 提示。默认不打开工作区外的标准库或依赖路径；ST-014 可用 `-lsp-source` 额外授权依赖源码目录的定义跳转。
 - **实时诊断**：gopls 推送的诊断出现在编辑器标记和 **Problems** 列表中；点击问题可定位。变更后旧标记失效，服务器返回新批次（包括空列表）时更新。手动 **Check Go syntax** 的结果和 gopls 批次分开管理。
 - 启动方式只用于可信工作区。`-gopls` 不自动下载依赖或 Go 工具链；缺失的依赖需事先准备。工具进程不在沙箱中。未指定 gopls 时，原有本地补全、语法检查和通用 `-lsp-command` 联调方式仍可用。
 
@@ -170,7 +172,7 @@ go run -tags dev ./cmd/studio -dlv "$dlv" -debug-dir "$pkg" "$pkg\main.go"
 ### 启动与边界
 
 - `-dlv` 和 `-debug-dir` 需同时指定绝对路径。启动调试会编译并执行该目录的整个 Go `main` 包，不只执行编辑器里的文件。工具不在沙箱中，仅对可信代码使用。默认不启用调试；配置后也要显式启动。可同时传入 ST-010 的 `-gopls` 和 `-lsp-root`。
-- 仅调试该目录内已保存的非测试 `.go` 源文件。启动前复核打开时或上次保存时的磁盘版本，不自动保存，也不持续监听外部修改。增删断点会向 Delve 发送完整集合；单文档模式下，提交源码修改、切换文档或另存到新路径会停止调试，保留编辑内容。收起面板不停止调试。栈顶在其他文件时只显示位置，不在当前文档画错行，也不自动打开适配器提供的文件。
+- 默认仅调试启动包目录内已保存的非测试 `.go` 源文件；跨包断点需显式指定 `-debug-root`。启动前复核打开时或上次保存时的磁盘版本，不自动保存，也不持续监听外部修改。断点按来源文件全量替换。切换同一调试范围内版本一致的 Go 文件或收起面板可保持会话；切换到范围外或版本异常的文件时先确认是否停止，提交源码修改或另存到新路径仍会停止调试。选中帧位于其他文件时，点击 **Open Source** 可打开授权范围内的源码，不自动打开适配器提供的文件。
 - Studio 只在 `127.0.0.1` 上短暂监听系统分配的端口，让 `dlv dap --client-addr` 回连一次。调试二进制放入独立临时目录，构建关闭自动依赖和工具链下载。停止或退出时先尝试 DAP `disconnect`，超时清理本次启动的工具进程树。Debug 面板显示有界的输出尾部，不向 Studio 日志写入程序输出。
 
 **验收记录**：真实 Delve 与 Viva 无头工作台在含中文和空格的临时路径上完成上述两轮操作，连续重复 10 次（20 个会话）均通过，结束后未观察到残留 `dlv` 或调试样例进程。另测启动中关闭、运行中暂停、暂停时编辑、运行中关闭和临时输出清理。未做原生桌面人工验收。暂停时的栈帧与变量查看见下节。
@@ -199,4 +201,67 @@ go test ./internal/studio/workbench -run '^TestDelveWorkspace$' -count=10 -timeo
 go test ./internal/studio/dap ./internal/studio/workbench -run 'Inspection' -count=1 -timeout 60s
 $env:STUDIO_TEST_DLV = (Get-Command dlv -CommandType Application).Source
 go test ./internal/studio/workbench -run '^TestDelve(Inspection|VariableTree)$' -count=1 -timeout 180s
+```
+
+## ST-014 真实项目集成、故障恢复和评审
+
+[Windows 演示、实测指标、失败记录及 M0 决策](motty-studio-st-014-review.zh-CN.md)覆盖 `sum` 与隔离副本中的 Motty Dev。以下参数都不自动启动调试器：
+
+- `-lsp-source` 额外授权一个绝对目录供 `F12` 打开 Go 定义，可重复，需配合 `-gopls`。例如 `-lsp-root C:\src\motty -lsp-source C:\src\viva`。此设置不增加 gopls 工作区，Studio 不向它同步该目录中工作区外的编辑器草稿；gopls 仍可根据 `go.mod` 在磁盘上加载依赖。
+
+- `-debug-root` 指定允许设置跨包断点的可信源码目录，必须包含 `-debug-dir`。实际编译和启动的仍是 `-debug-dir` 中的整个 `main` 包。它与 `-lsp-root` 独立授权，不要把用户目录作为工作区。
+- `-go-tags dev` 或 `-go-tags dev,vivahead` 让 gopls 和 Delve 使用相同的 Go 构建标签。只接受逗号分隔的标签名，不接收任意编译选项。`vivahead` 供自动化使用；桌面演示用 `dev`。
+
+从仓库根目录在 PowerShell 中执行以下命令可自动复制两个本地 Git 索引，在临时目录中验证补全、跳转、构建取消、重新启动、打开本地文件并命中 `paintCodeEditor`。需要相邻的 `../viva`，以及本机已准备好的 Go 依赖、gopls 和 Delve。此命令只用于可信副本。
+
+```powershell
+$env:STUDIO_TEST_GOPLS = (Get-Command gopls -CommandType Application).Source
+$env:STUDIO_TEST_DLV = (Get-Command dlv -CommandType Application).Source
+$env:STUDIO_TEST_MOTTY = '1'
+go test -tags dev ./internal/studio/workbench -run '^TestST014(Small|Motty)Workspace$' -count=1 -timeout 14m -v
+```
+
+<a id="st-015"></a>
+
+## ST-015 单根项目会话
+
+从 Motty 仓库根目录运行 `go run -tags dev ./cmd/studio`，在左侧 **Project → Open Folder** 或 **File → Open Folder…** 选择目录。也可以直接指定文件夹，例如：
+
+```powershell
+go run -tags dev ./cmd/studio .
+```
+
+- **打开**：后台检查目录是否可列出，显示解析后的根名称和路径，打开空白 `Untitled.go`。`Cancel Check` 取消等待。再次选择同一根不会清空草稿。此阶段没有目录树，仍用 **Open** 或 `Ctrl+O` 打开文件，文件选择不受项目根限制。
+- **权限**：每个新会话默认 `Restricted mode`。`Trust Folder… → Trust Once` 只对本次会话授权，`Revoke Trust` 撤销授权并保留编辑内容。两种模式都不自动启动 Go、gopls、Delve、Git 或终端，不记住信任。工具发现和目录树分别在 ST-027、ST-018 实现。
+- **切换与关闭**：`Switch Folder` 选择另一目录，`Close Project` 回到 `scratch.go`。存在未保存内容时可取消、放弃或保存后继续。保存失败、目标目录被替换都不切换项目。切换不继承旧会话授权。
+- **兼容已有命令行**：显式语言和调试参数继续搭配源文件使用，不与目录参数混用。从已配置工具的窗口打开文件夹时，先提示将停用旧工具；取消会保留原会话，确认并完成保存检查后才等待工具退出。若需重新启用，按 ST-010 / ST-012 的方式启动。
+
+**自动验收**：使用 [Viva 无头工作台](../internal/studio/workbench/project_test.go) 的目录选择模拟、受控后台任务、测试语言服务器和真实 Delve。覆盖取消、同名目录往返、无效目标、脏文档与冲突、确认期间替换目录、旧检查迟到、撤销授权、关闭任务和暂停时切换。[目录测试](../internal/studio/workspace/session_test.go) 另验空目录、内容变化、目录别名和取消。未人工操作 Windows 原生文件夹选择器。复现需本机已安装受支持的 Delve；未设置变量时真实调试用例会跳过。
+
+```powershell
+$env:STUDIO_TEST_DLV = (Get-Command dlv -CommandType Application).Source
+go test -tags dev ./internal/studio/workspace ./internal/studio/workbench -run '^Test(InspectRoot|InspectFolderAlias|ST015.*)$' -count=1 -timeout 120s -v
+```
+
+<a id="st-016"></a>
+
+## ST-016 设置中心与最近打开的项目
+
+### 设置与命令
+
+- **File → Settings…** 或 `Ctrl+Alt+S` 打开设置中心。窗口足够宽时工具栏也有 **Settings** 按钮。搜索设置名称或快捷键，调整 **Theme**（System / Light / Dark）、字号（10～26）、制表符宽度（1～8）、缩进参考线或当前行高亮。**Apply** 立即应用，**Cancel** 或 Esc 放弃草稿。编辑器标题栏 A− / A+ 仍是当前文档的临时缩放。
+- 在项目内可切换 **User** 和 **Project**。优先级为项目覆盖 → 用户偏好 → 内置默认。每行标注当前层看到的值来源。**Reset** 清除该项覆盖，**Restore Defaults** 只清除选中层，仍需 Apply。项目偏好仅保存在本机，按解析后的根路径区分，不写入仓库。
+- **File → Search Commands…** 或 `Ctrl+Shift+A` 查找并执行工作台命令。快捷键设置接受一个主修饰键、可选 Alt / Shift 和一个字母或数字，如 `Ctrl+Shift+M`，清空可解绑。macOS 上主修饰键为 Cmd。重复绑定、与其他项目覆盖冲突或占用保留编辑键会阻止应用。调试和编辑器专用键位仍由原控件处理，多段键位、工具路径发现不在本轮范围。
+
+### 最近项目
+
+- 未打开项目时，在左侧 **Project** 面板查看 **Pinned** 和 **Recent**。也可从 **Manage Recent**、**File → Recent Projects…** 或 `Ctrl+Alt+O` 管理。成功打开的项目按最近使用顺序去重；固定项独立于 20 条非固定记录。取消切换或打开失败不计入访问。
+- 打开记录仍走 ST-015 的目录检查、保存确认与受限模式，不自动恢复信任。启动时不扫描历史目录；尝试打开不可用目录后标为 **Unavailable**。**Locate…** 重新选择并验证位置，只更新记录和固定状态，不迁移项目偏好、不自动打开。**Pin / Unpin** 固定或取消固定；**Remove** 移除单条；**Clear Recent…** 确认后只清除非固定记录。上述操作都不删除项目或磁盘文件。恢复标签和光标位置在 ST-023-D 交付。
+- `settings.json` 和 `recent.json` 分别校验版本，在后台通过同目录临时文件替换，退出前等待最后一次写入。损坏或不兼容时保留原文件，该部分修改仅本次有效，另一份文件仍可正常使用。若收到写入警告，查看状态栏提示；退出后备份并修复对应文件再重新启动。
+
+**验证**：配置层覆盖、冲突、历史上限与重定位合并、异常文件保留、写入队列退出，以及 Viva 无头窗口的搜索、应用、取消、恢复默认、重启重读、项目切换、失效目录定位和最小窗口操作。原生系统主题切换和目录选择器仍需桌面人工复验。
+
+```powershell
+go test -tags dev ./internal/studio/settings -count=1
+go test -tags dev ./internal/studio/editor ./internal/studio/workbench -run '^Test(EditorPreferences|ST016)' -count=1 -timeout 90s -v
 ```

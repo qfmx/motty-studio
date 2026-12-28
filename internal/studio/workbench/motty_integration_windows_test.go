@@ -75,7 +75,8 @@ func reviewTools(t *testing.T, root string) (lsp.Config, delve.Config) {
 		}
 		env = append(env, key+"="+strings.TrimSpace(string(out)))
 	}
-	lang := golang.Config(gopls, root)
+	lang := golang.Config(gopls, project)
+	lang.DefinitionRoots = []string{filepath.Join(root, "viva")}
 	lang.Env = append(lang.Env, env...)
 	debug.Env = append(env, "MOTTY_DATA_DIR="+filepath.Join(profile, "data"), "MOTTY_LANG=en", "VIVA_HEADLESS=1", "VIVA_HEADLESS_SCALE=1")
 	debug.Args = []string{"--local-shell=" + filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "--dir=" + home}

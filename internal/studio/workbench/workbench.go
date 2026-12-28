@@ -4,6 +4,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"motty/internal/studio/editor"
+	"motty/internal/studio/workspace"
 )
 
 const (
@@ -47,7 +48,6 @@ func toolWithID(id string) tool {
 }
 
 // Workbench lives on the window thread and hosts one active local document.
-// Project trees and tool sessions will attach to its panes later.
 type Workbench struct {
 	layout    Layout
 	project   ui.SplitterState
@@ -56,8 +56,13 @@ type Workbench struct {
 	doc       *editor.Editor
 	docID     int
 	files     fileState
+	folder    projectState
+	prefs     preferences
 	language  languageState
 	debug     debugState
+	points    BreakpointStore
+	bpView    breakpointPanel
+	bpDisk    breakpointStorage
 	focusNext pane
 }
 
@@ -65,15 +70,19 @@ func New(layout Layout, wake func()) *Workbench {
 	if !layout.Valid() {
 		layout = DefaultLayout()
 	}
-	return &Workbench{
+	w := &Workbench{
 		layout:    layout,
 		project:   ui.SplitterState{Ratio: layout.ProjectRatio},
 		main:      ui.SplitterState{Ratio: layout.MainRatio},
 		active:    toolWithID(layout.ActiveTool),
 		doc:       editor.NewScratch(),
+		folder:    projectState{inspect: workspace.Inspect},
 		files:     fileState{done: make(chan fileResult, 1), wake: wake},
 		focusNext: editorPane,
 	}
+	w.observeSource()
+	w.applyPreferences()
+	return w
 }
 
 // DismissCompletion is also used when the native window loses the keyboard.
@@ -93,7 +102,6 @@ func (w *Workbench) Layout() Layout {
 
 func (w *Workbench) View() {
 	w.shortcuts()
-	w.fileShortcuts()
 	w.debugShortcuts()
 	ui.Column().Fill().Children(func() {
 		w.toolbar()
@@ -122,26 +130,9 @@ func (w *Workbench) View() {
 		w.statusBar()
 	})
 	w.documentDialogs()
-}
-
-func (w *Workbench) shortcuts() {
-	if ui.Shortcut(ui.Primary, "1") {
-		w.layout.ProjectHidden = false
-		w.focusNext = projectPane
-	}
-	if ui.Shortcut(ui.Primary, "2") {
-		w.focusNext = editorPane
-	}
-	if ui.Shortcut(ui.Primary, "3") {
-		w.layout.ToolsHidden = false
-		w.focusNext = toolsPane
-	}
-	if ui.Shortcut(ui.Primary, "b") {
-		w.toggleProject()
-	}
-	if ui.Shortcut(ui.Primary, "j") {
-		w.toggleTools()
-	}
+	w.folderDialogs()
+	w.preferenceDialogs()
+	w.breakpointDialogs()
 }
 
 func (w *Workbench) toggleProject() {

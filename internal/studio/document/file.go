@@ -2,11 +2,14 @@ package document
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 var (
@@ -16,9 +19,56 @@ var (
 
 // Version is the disk baseline. It is immutable and may be sent to a worker.
 type Version struct {
-	path string
-	info os.FileInfo
-	data []byte
+	path  string
+	info  os.FileInfo
+	data  []byte
+	stamp Stamp
+}
+
+// Stamp identifies a saved source without retaining the file contents for
+// every closed editor that still has breakpoints. Computed on the file worker.
+type Stamp struct {
+	info   os.FileInfo
+	digest [sha256.Size]byte
+	lines  int
+}
+
+func newVersion(path string, info os.FileInfo, data []byte) Version {
+	lines := 1 + bytes.Count(data, []byte("\n")) + bytes.Count(data, []byte("\r")) - bytes.Count(data, []byte("\r\n"))
+	return Version{path, info, data, Stamp{info, sha256.Sum256(data), lines}}
+}
+
+func (v Version) Stamp() Stamp                 { return v.stamp }
+func (s Stamp) Lines() int                     { return s.lines }
+func (s Stamp) ModifiedAfter(t time.Time) bool { return s.info != nil && s.info.ModTime().After(t) }
+func (s Stamp) Fingerprint() string {
+	if s.info == nil {
+		return ""
+	}
+	return hex.EncodeToString(s.digest[:])
+}
+
+// ReadStamp reads only within a pinned root, even if an intermediate directory
+// is swapped for a link while restoring a workspace. Discard the bytes promptly.
+func ReadStamp(root *os.Root, relative string) (Stamp, error) {
+	v, err := readLocalVersion(relative, root.Lstat, root.Open)
+	return v.stamp, err
+}
+
+func (s Stamp) Matches(other Stamp) bool {
+	return s.info != nil && other.info != nil && sameVersion(s.info, other.info) && s.digest == other.digest
+}
+
+func (s Stamp) Check(path string) error {
+	canonical, err := canonicalPath(path)
+	if err != nil || canonical != path {
+		return ErrConflict
+	}
+	v, err := readVersion(path)
+	if err != nil || !s.Matches(v.stamp) {
+		return ErrConflict
+	}
+	return nil
 }
 
 func (v Version) Path() string { return v.path }
@@ -55,7 +105,11 @@ func canonicalPath(path string) (string, error) {
 }
 
 func readVersion(path string) (Version, error) {
-	info, err := os.Lstat(path)
+	return readLocalVersion(path, os.Lstat, os.Open)
+}
+
+func readLocalVersion(path string, lstat func(string) (os.FileInfo, error), open func(string) (*os.File, error)) (Version, error) {
+	info, err := lstat(path)
 	if err != nil {
 		return Version{}, err
 	}
@@ -65,7 +119,7 @@ func readVersion(path string) (Version, error) {
 	if info.Size() > MaxBytes {
 		return Version{}, fmt.Errorf("file exceeds the %d MiB editing limit", MaxBytes>>20)
 	}
-	file, err := os.Open(path)
+	file, err := open(path)
 	if err != nil {
 		return Version{}, err
 	}
@@ -84,14 +138,14 @@ func readVersion(path string) (Version, error) {
 	if err := checkFileSize(data); err != nil {
 		return Version{}, err
 	}
-	after, err := os.Lstat(path)
+	after, err := lstat(path)
 	if err != nil {
 		return Version{}, err
 	}
 	if !sameVersion(before, after) || int64(len(data)) != before.Size() {
 		return Version{}, ErrConflict
 	}
-	return Version{path, after, data}, nil
+	return newVersion(path, after, data), nil
 }
 
 // The decoder allocates a label per line and the editor lays out whole

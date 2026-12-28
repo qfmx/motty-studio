@@ -2,6 +2,7 @@ package dap
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,7 +19,7 @@ import (
 
 const (
 	maxRequests    = 32
-	maxBreakpoints = 1024
+	MaxBreakpoints = 1024
 )
 
 type Config struct {
@@ -116,23 +117,23 @@ func prepare(config Config) (Config, error) {
 	if config.StopTimeout <= 0 {
 		config.StopTimeout = time.Second
 	}
-	if len(config.Breakpoints) > maxBreakpoints {
+	if len(config.Breakpoints) > MaxBreakpoints {
 		return config, errors.New("too many DAP breakpoint sources")
 	}
 	config.Breakpoints = slices.Clone(config.Breakpoints)
 	paths := make(map[string]bool, len(config.Breakpoints))
 	count := 0
 	for i, bp := range config.Breakpoints {
-		if bp.Path == "" || paths[bp.Path] || len(bp.Lines) > maxBreakpoints-count {
+		if bp.Path == "" || paths[bp.Path] || len(bp.Points) > MaxBreakpoints-count {
 			return config, errors.New("invalid or duplicate DAP breakpoint source")
 		}
 		paths[bp.Path] = true
-		lines, err := breakpointLines(bp.Lines)
+		points, err := normalizePoints(bp.Points)
 		if err != nil {
 			return config, err
 		}
-		config.Breakpoints[i].Lines = lines
-		count += len(lines)
+		config.Breakpoints[i].Points = points
+		count += len(points)
 	}
 	return config, nil
 }
@@ -173,8 +174,8 @@ func StartAdapter(ctx context.Context, adapter Adapter, config Config) (*Session
 func start(ctx context.Context, stream io.ReadWriteCloser, config Config) *Session {
 	state := Snapshot{Phase: Initializing}
 	for _, source := range config.Breakpoints {
-		for _, line := range source.Lines {
-			state.Breakpoints = append(state.Breakpoints, Breakpoint{Path: source.Path, RequestedLine: line, Line: line})
+		for _, point := range source.Points {
+			state.Breakpoints = append(state.Breakpoints, Breakpoint{Path: source.Path, RequestedPath: source.Path, RequestedLine: point.Line, Line: point.Line})
 		}
 	}
 	s := &Session{state: cloneState(state), wake: config.Wake, commands: make(chan job, maxRequests),
@@ -251,26 +252,32 @@ func (s *Session) ControlAt(ctx context.Context, command Command, threadID int, 
 	return err
 }
 
-func breakpointLines(lines []int) ([]int, error) {
-	if len(lines) > maxBreakpoints {
+func normalizePoints(points []SourceBreakpoint) ([]SourceBreakpoint, error) {
+	if len(points) > MaxBreakpoints {
 		return nil, errors.New("too many DAP breakpoints")
 	}
-	lines = slices.Clone(lines)
-	slices.Sort(lines)
-	if len(lines) != 0 && lines[0] < 1 {
-		return nil, errors.New("DAP breakpoint lines are one-based")
+	points = slices.Clone(points)
+	slices.SortFunc(points, func(a, b SourceBreakpoint) int { return cmp.Compare(a.Line, b.Line) })
+	points = slices.Compact(points)
+	for i, p := range points {
+		if p.Line < 1 || i > 0 && p.Line == points[i-1].Line {
+			return nil, errors.New("invalid or conflicting DAP breakpoint line")
+		}
 	}
-	return slices.Compact(lines), nil
+	return points, nil
 }
 
-// SetBreakpoints replaces a configured source's entire set, including an
+// SetBreakpoints replaces or adds a source's entire set, including an
 // empty set. A replacement survives changes of the current stopped thread.
 func (s *Session) SetBreakpoints(ctx context.Context, source SourceBreakpoints) error {
-	lines, err := breakpointLines(source.Lines)
+	if source.Path == "" {
+		return ErrState
+	}
+	points, err := normalizePoints(source.Points)
 	if err != nil {
 		return err
 	}
-	source.Lines = lines
+	source.Points = points
 	_, err = s.request(ctx, job{command: "setBreakpoints", source: &source}, breakpointArgs(source))
 	return err
 }

@@ -88,7 +88,7 @@ func keepReplacedEndings(change text.LFLabelReplacement) []byte {
 func (s *Editor) configureLanguage() {
 	s.folds.Reset()
 	s.snapshot.Language, s.snapshot.HighlightLine = "text", nil
-	options := text.CodeOptions{TabWidth: 4}
+	options := text.CodeOptions{TabWidth: s.snapshot.TabWidth}
 	if strings.EqualFold(filepath.Ext(s.name), ".go") {
 		s.snapshot.Language, s.snapshot.HighlightLine = "go", s.highlightLine
 		options.HardTabs, options.AutoIndent, options.AutoClose = true, true, true
@@ -97,15 +97,20 @@ func (s *Editor) configureLanguage() {
 	s.buffer.SetCode(options)
 }
 
-func (s *Editor) Path() string { return s.version.Path() }
-func (s *Editor) Name() string { return s.name }
-func (s *Editor) Text() string { return s.buffer.CommittedString() }
+func (s *Editor) DiskStamp() document.Stamp { return s.version.Stamp() }
+func (s *Editor) Path() string              { return s.version.Path() }
+func (s *Editor) Name() string              { return s.name }
+func (s *Editor) Text() string              { return s.buffer.CommittedString() }
 
 func (s *Editor) Large() bool { return len(s.Text()) > document.MaxAnalysisBytes }
 
-func (s *Editor) Dirty() bool {
+func (s *Editor) Composing() bool {
 	_, composing := s.buffer.Composition()
-	return composing || !s.buffer.AtSavePoint()
+	return composing
+}
+
+func (s *Editor) Dirty() bool {
+	return s.Composing() || !s.buffer.AtSavePoint()
 }
 
 // Snapshot freezes text, disk identity and line endings on the window thread.

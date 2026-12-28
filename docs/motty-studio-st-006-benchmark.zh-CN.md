@@ -1,5 +1,7 @@
 # ST-006 · Studio 大文件基准
 
+> 本文记录 ST-006 当时的 4 MiB 限制。ST-014 已支持打开、编辑和保存目标样例，当前结果与边界见 [M0 评审](motty-studio-st-014-review.zh-CN.md)。
+
 结论：**10 万行（约 3.81 MiB）的 Go 样例经正常文档路径成功打开。** 热缓存下，已有工作台从打开请求到无头首帧的 P95 为 **74.12 ms**，原生窗口也可显示和操作。待优化的主要成本是首次排版，以及每次改动后为文本服务重建全量 UTF-8 字符串。**约 10 MiB / 10 万行的目标样例仍被当前 4 MiB 编辑上限拒绝**，所以没有该目标尺寸的首屏或交互达标结论。本任务没有修改产品上限或编辑器实现。
 
 ## 样例和测量口径
@@ -61,7 +63,8 @@ win=$(cygpath -aw "$out")
 unset VIVA_TRACE
 go test ./internal/studio/workbench -run '^$' -bench '^BenchmarkST006' -benchtime=100x -count=1 | tee "$out/bench.txt"
 STUDIO_BENCH_HEAP=1 go test ./internal/studio/workbench -run '^TestST006Heap$' -v -count=1 > "$out/heap.txt"
-go test ./internal/studio/workbench -run '^TestST006TargetExceedsCurrentDocumentLimit$' -v -count=1
+# ST-014 起验证打开、修改、保存、重开；历史版本用 TestST006TargetExceedsCurrentDocumentLimit 验证拒绝。
+go test ./internal/studio/workbench -run '^TestST014LargeDocument$' -v -count=1
 ```
 
 单独收集并筛选 10 万行的连续滚动帧；`trace` 默认报告 CPU 侧的 `paint + publish`，对有原生呈现记录的帧还可选 `-metric present` 或 `-metric input-to-present`。
@@ -75,7 +78,7 @@ go run ./tools/studiobench trace -reason scroll -budget 33ms "$win/scroll.trace"
 
 其他 trace 组使用 `^BenchmarkST006Open$/^100KLines$`（筛 `invalidate`），或 `^BenchmarkST006Interaction$/^100KLines$/^PasteUndo$`、`^BenchmarkST006Interaction$/^LongLine$/^InputUndo$`（筛 `text`）。每组独立输出文件，否则预热或其他场景可能混入同一组。记录长帧时保留帧编号。
 
-原生验证可在新建的临时配置目录运行。也可用 `fixture -kind 10MiBTarget "$win/target.go"` 生成超限对照，或用 `-kind LongLine`、`-kind 100KiB` 生成对应样例。生成器不覆盖已有文件。
+原生验证可在新建的临时配置目录运行。也可用 `fixture -kind 10MiBTarget "$win/target.go"` 生成目标样例，或用 `-kind LongLine`、`-kind 100KiB` 生成对应样例。生成器不覆盖已有文件。
 
 ```bash
 mkdir "$out/roaming" "$out/local"

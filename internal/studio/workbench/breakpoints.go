@@ -1,0 +1,402 @@
+package workbench
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	"motty/internal/studio/dap"
+	"motty/internal/studio/delve"
+	"motty/internal/studio/document"
+	"motty/internal/studio/editor"
+)
+
+// BreakpointStore lives on the window thread, across editor and debugger
+// replacements. Files and their point slices are immutable once published.
+type BreakpointStore struct {
+	files         map[string]breakpointFile
+	nextID, count int
+	revision      uint64
+	// While the active buffer is dirty, preserve its last saved projection.
+	saved *breakpointFile
+}
+
+type breakpointFile struct {
+	path     string
+	stamp    document.Stamp
+	revision uint64
+	points   []point
+	stale    bool
+}
+
+type point struct {
+	id       int
+	spec     dap.SourceBreakpoint
+	disabled bool
+}
+
+func sourceKey(path string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToUpper(path)
+	}
+	return path
+}
+
+func (s *BreakpointStore) put(f breakpointFile) {
+	key := sourceKey(f.path)
+	s.count += len(f.points) - len(s.files[key].points)
+	s.revision++
+	f.revision = s.revision
+	if len(f.points) == 0 {
+		delete(s.files, key)
+		return
+	}
+	if s.files == nil {
+		s.files = make(map[string]breakpointFile)
+	}
+	s.files[key] = f
+}
+
+func (s *BreakpointStore) discard(path string) {
+	if s.saved != nil {
+		s.put(*s.saved)
+		s.saved = nil
+	}
+	if path == "" {
+		s.put(breakpointFile{})
+	}
+}
+
+func (w *Workbench) activateBreakpoints() {
+	key := sourceKey(w.doc.Path())
+	if f, ok := w.points.files[key]; ok && !f.stamp.Matches(w.doc.DiskStamp()) {
+		f.stale = true
+		w.points.put(f)
+	}
+	w.projectBreakpoints()
+}
+
+func (w *Workbench) savedBreakpoints(old string) {
+	s := &w.points
+	if old != "" && !sameFilePath(old, w.doc.Path()) {
+		s.discard(old)
+		w.activateBreakpoints()
+		return
+	}
+	hadPoints := s.saved != nil && len(s.saved.points) > 0
+	s.saved = nil
+	f := s.files[sourceKey(old)]
+	if old == "" {
+		s.put(breakpointFile{})
+	}
+	f.path = w.doc.Path()
+	f.stamp = w.doc.DiskStamp()
+	s.put(f)
+	w.projectBreakpoints()
+	if hadPoints || len(f.points) > 0 {
+		w.persistBreakpoints()
+	}
+}
+
+// Keep moves during editing separate from edits to the definitions. Returning
+// to the save point also restores markers whose entire lines were deleted.
+func (w *Workbench) trackBreakpointEdits() {
+	s := &w.points
+	if !w.doc.Dirty() {
+		if s.saved != nil {
+			s.put(*s.saved)
+			s.saved = nil
+			w.projectBreakpoints()
+		}
+		return
+	}
+	f := s.files[sourceKey(w.doc.Path())]
+	if s.saved == nil {
+		f.path = w.doc.Path()
+		s.saved = &f
+	}
+	if len(f.points) != 0 {
+		w.captureBreakpoints(false)
+	}
+}
+
+func (w *Workbench) captureBreakpoints(explicit bool) {
+	s := &w.points
+	path := w.doc.Path()
+	f := s.files[sourceKey(path)]
+	if len(f.points) == 0 {
+		f.path = path
+		f.stamp = w.doc.DiskStamp()
+	}
+	markers := w.doc.Breakpoints()
+	total := s.count - len(f.points) + len(markers)
+	if s.saved != nil && len(s.saved.points) > len(markers) {
+		total += len(s.saved.points) - len(markers)
+	}
+	if total > dap.MaxBreakpoints {
+		w.files.status = fmt.Sprintf("Limit: %d workspace breakpoints", dap.MaxBreakpoints)
+		w.projectBreakpoints()
+		return
+	}
+	byID := make(map[int]point, len(f.points))
+	for _, p := range f.points {
+		byID[p.id] = p
+	}
+	f.points = make([]point, 0, len(markers))
+	for _, m := range markers {
+		p, ok := byID[m.ID]
+		if !ok {
+			s.nextID++
+			p.id = s.nextID
+		}
+		p.spec.Line = m.Line
+		f.points = append(f.points, p)
+	}
+	s.put(f)
+	if explicit {
+		// Removing a marker is a user action, not a transient deletion caused by
+		// editing text. Apply that removal to the saved position by stable ID.
+		if s.saved != nil {
+			for _, m := range markers {
+				delete(byID, m.ID)
+			}
+			for id := range byID {
+				s.saved.points = changedPoints(s.saved.points, id, "Remove", 0)
+			}
+		}
+		w.persistBreakpoints()
+	}
+	w.breakpointsChanged()
+}
+
+func (w *Workbench) breakpointsChanged() {
+	d := &w.debug
+	if d.cancel != nil && !d.stopping {
+		d.changed = true
+		w.files.wake()
+	}
+	w.projectBreakpoints()
+}
+
+// Mutations use stable IDs, not the adapter's relocated line. An empty key
+// can be a real (untitled) editor, so all-files scope is explicit.
+func (w *Workbench) changePoints(key string, all bool, id int, action string, line int) {
+	for k, f := range w.points.files {
+		if !all && k != key {
+			continue
+		}
+		updated := changedPoints(f.points, id, action, line)
+		if slices.Equal(updated, f.points) {
+			continue
+		}
+		slices.SortFunc(updated, func(a, b point) int { return cmp.Compare(a.spec.Line, b.spec.Line) })
+		f.points = updated
+		w.points.put(f)
+	}
+	if saved := w.points.saved; saved != nil && action != "Move" && (all || key == sourceKey(saved.path)) {
+		saved.points = changedPoints(saved.points, id, action, line)
+	}
+	w.persistBreakpoints()
+	w.breakpointsChanged()
+}
+
+func changedPoints(points []point, id int, action string, line int) []point {
+	updated := make([]point, 0, len(points))
+	for _, p := range points {
+		if id == 0 || id == p.id {
+			switch action {
+			case "Remove":
+				continue
+			case "Disable":
+				p.disabled = true
+			case "Enable":
+				p.disabled = false
+			case "Move":
+				p.spec.Line = line
+			}
+		}
+		updated = append(updated, p)
+	}
+	return updated
+}
+
+func (w *Workbench) reviewFile(key string) {
+	f := w.points.files[key]
+	if key != sourceKey(w.doc.Path()) || w.doc.Dirty() || !f.stale {
+		return
+	}
+	f.stamp = w.doc.DiskStamp()
+	if len(f.points) > 0 && f.points[len(f.points)-1].spec.Line > f.stamp.Lines() {
+		w.files.status = "Move or remove out-of-range breakpoints first."
+		return
+	}
+	f.stale = false
+	w.points.put(f)
+	w.persistBreakpoints()
+	w.breakpointsChanged()
+}
+
+// Preserve future definitions but do not send unnegotiated expressions.
+func (p point) advanced() bool { return p.spec.Condition != "" || p.spec.LogMessage != "" }
+
+func (f breakpointFile) enabledCount() int {
+	n := 0
+	for _, p := range f.points {
+		if !p.disabled && !p.advanced() {
+			n++
+		}
+	}
+	return n
+}
+
+func (f breakpointFile) source() delve.Source {
+	src := delve.Source{Stamp: f.stamp, SourceBreakpoints: dap.SourceBreakpoints{Path: f.path}}
+	if f.stale {
+		src.Stamp = document.Stamp{}
+	}
+	for _, p := range f.points {
+		if !p.disabled && !p.advanced() {
+			src.Points = append(src.Points, p.spec)
+		}
+	}
+	return src
+}
+
+func (w *Workbench) launchSources(d *debugState) []delve.Source {
+	var sources []delve.Source
+	for _, key := range slices.Sorted(maps.Keys(w.points.files)) {
+		f := w.points.files[key]
+		if d.skipped[f.path] != "" {
+			continue
+		}
+		src := f.source()
+		if len(src.Points) == 0 {
+			continue
+		}
+		sources = append(sources, src)
+		d.sent[key] = f
+		d.opened[key] = f.stamp
+	}
+	return sources
+}
+
+// Only one setBreakpoints can be in flight. Recompute the delta after every
+// acknowledgement, shrinking sets first to respect the global DAP limit.
+func (w *Workbench) syncBreakpoints() {
+	d := &w.debug
+	d.changed = false
+	var next delve.Source
+	var nextKey string
+	best := dap.MaxBreakpoints + 1
+	choose := func(key string, f breakpointFile, delta int) {
+		if delta < best || delta == best && key < nextKey {
+			nextKey, next, best = key, f.source(), delta
+		}
+	}
+	for key, old := range d.sent {
+		if _, ok := w.points.files[key]; !ok {
+			choose(key, breakpointFile{path: old.path}, -len(old.points))
+		}
+	}
+	for key, f := range w.points.files {
+		old := d.sent[key]
+		if f.revision == old.revision || d.skipped[f.path] != "" {
+			continue
+		}
+		delta := f.enabledCount() - old.enabledCount()
+		if delta == 0 && len(old.points) == 0 {
+			continue
+		}
+		choose(key, f, delta)
+	}
+	if next.Path != "" {
+		// sent tracks the in-flight definition. A reopened editor must never
+		// display the previous verified location while its replacement is pending.
+		for _, p := range d.sent[nextKey].points {
+			delete(d.bindings, p.id)
+		}
+		if len(next.Points) == 0 {
+			delete(d.sent, nextKey)
+		} else {
+			d.sent[nextKey] = w.points.files[nextKey]
+			d.opened[nextKey] = next.Stamp
+		}
+		session, config := d.session, d.config
+		startWindowJob(&d.update, w.files.wake, func(ctx context.Context) error {
+			if err := config.CheckSource(next); err != nil {
+				return fmt.Errorf("%s: %w", next.Path, err)
+			}
+			return session.SetBreakpoints(ctx, next.SourceBreakpoints)
+		})
+		return
+	}
+	// Publish only after all newer revisions have been sent. Never bind an
+	// adapter-created breakpoint, or paint a different source on the same line.
+	d.bindings = make(map[int]dap.Breakpoint)
+	for _, bp := range d.state.Breakpoints {
+		if bp.RequestedLine == 0 {
+			continue
+		}
+		f := d.sent[sourceKey(bp.RequestedPath)]
+		i, found := slices.BinarySearchFunc(f.points, bp.RequestedLine, func(p point, line int) int { return cmp.Compare(p.spec.Line, line) })
+		if !found || f.points[i].disabled {
+			continue
+		}
+		if !sameFilePath(filepath.Clean(bp.Path), f.path) || bp.Line < 1 || bp.Line > f.stamp.Lines() {
+			bp.Verified = false
+			bp.Message = "Adapter reported a different source or invalid line"
+		}
+		d.bindings[f.points[i].id] = bp
+	}
+	w.projectBreakpoints()
+}
+
+func (w *Workbench) marker(f breakpointFile, p point) (editor.Breakpoint, string) {
+	m := editor.Breakpoint{ID: p.id, Line: p.spec.Line}
+	d := &w.debug
+	switch {
+	case p.disabled:
+		m.State = editor.BreakpointDisabled
+		return m, "○ Disabled"
+	case p.advanced():
+		m.State = editor.BreakpointRejected
+		return m, "Unsupported condition or logpoint"
+	case f.stale:
+		m.State = editor.BreakpointRejected
+		return m, "? Review source"
+	case d.skipped[f.path] != "" && d.cancel != nil:
+		m.State = editor.BreakpointRejected
+		return m, "– Skipped: " + d.skipped[f.path]
+	case d.cancel == nil || d.stopping || d.sent[sourceKey(f.path)].revision != f.revision:
+		return m, "… Pending"
+	}
+	bp, ok := d.bindings[p.id]
+	if !ok {
+		return m, "… Pending"
+	}
+	if !bp.Verified {
+		m.State = editor.BreakpointRejected
+		return m, "! Rejected: " + bp.Message
+	}
+	m.State = editor.BreakpointVerified
+	if bp.Line != m.Line {
+		m.BoundLine = bp.Line
+		return m, fmt.Sprintf("● Verified → %d", bp.Line)
+	}
+	return m, "● Verified"
+}
+
+func (w *Workbench) projectBreakpoints() {
+	f := w.points.files[sourceKey(w.doc.Path())]
+	markers := make([]editor.Breakpoint, 0, len(f.points))
+	for _, p := range f.points {
+		m, _ := w.marker(f, p)
+		markers = append(markers, m)
+	}
+	w.doc.ProjectBreakpoints(markers)
+}

@@ -76,6 +76,49 @@ func methodNames(msgs []lsptest.Message) []string {
 	return methods
 }
 
+func TestDefinitionRootsDoNotGrantLanguageSync(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dependency, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(root, "rpc.log")
+	command, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := Config{Command: command, Root: root, DefinitionRoots: []string{dependency},
+		Args: []string{"-test.run=^TestLanguageServerChild$"}, Env: []string{"STUDIO_LSP_TEST_LOG=" + log}}
+	s, err := Start(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	config.DefinitionRoots[0] = "."
+	file := filepath.Join(dependency, "library.go")
+	if !s.CanOpenDefinition(file) || s.ContainsPath(file) || s.CanOpenDefinition(file+".txt") || s.CanOpenDefinition(filepath.Join(dependency+"-other", "library.go")) {
+		t.Fatal("unexpected source navigation scope")
+	}
+	s.Update(Document{DocumentID{file, 1, 0}, "go", "// private draft"})
+	main := Document{DocumentID{filepath.Join(root, "main.go"), 2, 0}, "go", "package main\n"}
+	s.Update(main)
+	request(t, s, main.DocumentID, "test/ping", nil)
+	s.Saved(Document{DocumentID{file, 3, 1}, "go", "// private draft"})
+	s.Close()
+	for _, msg := range messages(t, log) {
+		if strings.Contains(string(msg.Params), "private draft") || strings.Contains(string(msg.Params), "library.go") {
+			t.Fatal("a navigation-only source reached the language server")
+		}
+	}
+	if invalid, err := Start(t.Context(), config); err == nil {
+		invalid.Close()
+		t.Fatal("accepted a relative definition root")
+	}
+}
+
 func TestLargeBufferClosesAndRestoresLanguageOverlay(t *testing.T) {
 	s, root, log := testService(t, "full")
 	doc := Document{DocumentID{filepath.Join(root, "large.go"), 1, 0}, "go", "package main\n"}

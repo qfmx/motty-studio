@@ -49,6 +49,7 @@ func (w *Workbench) runFile(verb string, do func() fileResult) {
 
 // Wake applies available worker results on the window thread without waiting.
 func (w *Workbench) Wake() {
+	w.wakeFolder()
 	select {
 	case result := <-w.files.done:
 		w.files.busy = false
@@ -60,26 +61,23 @@ func (w *Workbench) Wake() {
 		case result.err != nil:
 			w.files.status = fmt.Sprintf("%s failed: %v", result.verb, result.err)
 		case result.opened != nil:
-			w.setDocument(editor.Open(*result.opened))
-			if result.offset > 0 {
-				source, _ := w.doc.SourceSnapshot()
-				w.doc.RevealSource(source, result.offset)
-			}
-			w.files.status = "Opened " + w.doc.Path()
+			w.applyOpened(result)
 		case result.saved.Path() != "":
 			if result.saved.Path() != w.doc.Path() {
 				w.stopDebug()
 			}
+			old := w.doc.Path()
 			w.doc.MarkSaved(result.saved)
+			w.savedBreakpoints(old)
 			w.publishSource(true)
 			w.files.status = "Saved " + result.saved.Path()
-			if result.after != nil {
-				result.after()
-			}
 		case result.diff != nil:
 			w.files.diff = result.diff
 			w.files.comparing = true
 			w.files.status = "Comparing disk and unsaved text"
+		}
+		if result.err == nil && result.after != nil {
+			result.after()
 		}
 	default:
 	}
@@ -100,14 +98,16 @@ func (w *Workbench) replaceEditor(prompt string, replace func()) {
 
 // RequestClose is shared by the native close button and macOS Quit.
 func (w *Workbench) RequestClose(allow func()) {
+	w.cancelCheck()
+	w.folder.trustPrompt, w.folder.toolsPrompt = false, false
+	w.prefs.dialog.open, w.prefs.paletteOpen, w.prefs.recentOpen = false, false, false
 	if w.files.busy {
 		return
 	}
 	w.files.conflict, w.files.comparing = false, false
 	w.files.diff = nil
 	w.replaceEditor("Close Studio?", func() {
-		w.stopDebug()
-		allow()
+		w.flushBreakpointChanges(func() { w.stopDebug(); allow() })
 	})
 	if w.files.confirm {
 		w.files.wake()
@@ -115,17 +115,24 @@ func (w *Workbench) RequestClose(allow func()) {
 }
 
 func (w *Workbench) setDocument(doc *editor.Editor) {
-	w.stopDebug()
+	w.points.discard(w.doc.Path())
 	w.unobserveSource()
 	w.doc, w.focusNext = doc, editorPane
 	w.docID++
+	w.applyEditorPreferences()
+	w.activateBreakpoints()
 	w.observeSource()
+	if w.debug.cancel != nil && !w.debug.stopping {
+		w.showFrame()
+	}
 }
 
 func (w *Workbench) newDocument() {
 	w.replaceEditor("Create a new document?", func() {
-		w.setDocument(editor.NewUntitled())
-		w.files.status = "New document"
+		w.switchDebugSource("", document.Stamp{}, func() {
+			w.setDocument(editor.NewUntitled())
+			w.files.status = "New document"
+		})
 	})
 }
 
@@ -209,4 +216,35 @@ func (w *Workbench) compareDisk() {
 			VerticalScrollbarID: codeeditor.Shown, HorizontalScrollbarID: codeeditor.Shown,
 		}}}
 	})
+}
+
+func (w *Workbench) applyOpened(result fileResult) {
+	v := result.opened.Version
+	w.switchDebugSource(v.Path(), v.Stamp(), func() {
+		w.setDocument(editor.Open(*result.opened))
+		if result.offset > 0 {
+			source, _ := w.doc.SourceSnapshot()
+			w.doc.RevealSource(source, result.offset)
+		}
+		w.files.status = "Opened " + w.doc.Path()
+	})
+}
+
+// All open routes, including Go definitions, arrive here after resolution.
+// A cancelled navigation must leave both the editor and the session intact.
+func (w *Workbench) switchDebugSource(path string, stamp document.Stamp, apply func()) {
+	d := &w.debug
+	if d.cancel == nil || d.stopping {
+		apply()
+		return
+	}
+	key := sourceKey(path)
+	previous, seen := d.opened[key]
+	if d.config.CanDebug(path) && !stamp.ModifiedAfter(d.launched) && (!seen || previous.Matches(stamp)) {
+		d.opened[key] = stamp
+		apply()
+		return
+	}
+	w.bpView.leave = true
+	w.bpView.navigate = func() { w.stopDebug(); apply() }
 }

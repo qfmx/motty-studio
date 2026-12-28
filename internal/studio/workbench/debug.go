@@ -3,12 +3,12 @@ package workbench
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"slices"
+	"time"
 
 	"motty/internal/studio/dap"
 	"motty/internal/studio/delve"
-	"motty/internal/studio/editor"
+	"motty/internal/studio/document"
 )
 
 type debugStart struct {
@@ -25,7 +25,11 @@ type debugState struct {
 	state    dap.Snapshot
 	message  string
 
-	lines      []int
+	sent       map[string]breakpointFile
+	bindings   map[int]dap.Breakpoint
+	skipped    delve.InvalidSources
+	opened     map[string]document.Stamp
+	launched   time.Time
 	changed    bool
 	update     windowJob[error]
 	control    windowJob[error]
@@ -35,6 +39,7 @@ type debugState struct {
 // ConfigureDelve installs the explicit launch target before opening the window.
 func (w *Workbench) ConfigureDelve(config delve.Config) {
 	w.debug.config = &config
+	w.loadDebugBreakpoints()
 	w.observeSource()
 }
 
@@ -44,16 +49,9 @@ func (w *Workbench) canDebug() bool {
 		d.config.CanDebug(w.doc.Path()) && !w.doc.Dirty()
 }
 
-func (w *Workbench) breakpointLines() []int {
-	points := w.doc.Breakpoints()
-	lines := make([]int, len(points))
-	for i, bp := range points {
-		lines[i] = bp.Line
-	}
-	return lines
-}
+func (w *Workbench) startDebug() { w.launchDebug(nil) }
 
-func (w *Workbench) startDebug() {
+func (w *Workbench) launchDebug(skipped delve.InvalidSources) {
 	if !w.canDebug() {
 		return
 	}
@@ -66,10 +64,17 @@ func (w *Workbench) startDebug() {
 	w.doc.SetExecutionLine(0)
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan debugStart, 1)
-	config, lines, wake := w.debug.config, w.breakpointLines(), w.files.wake
-	w.debug = debugState{config: config, cancel: cancel, starting: ready, lines: lines}
+	config, wake := w.debug.config, w.files.wake
+	w.bpView.visible = false
+	w.debug = debugState{
+		config: config, cancel: cancel, starting: ready, skipped: skipped,
+		sent: make(map[string]breakpointFile), launched: time.Now(),
+		opened: map[string]document.Stamp{sourceKey(w.doc.Path()): draft.Base.Stamp()},
+	}
+	sources := w.launchSources(&w.debug)
+	w.projectBreakpoints()
 	go func() {
-		session, err := config.Start(ctx, draft.Base, lines, wake)
+		session, err := config.Start(ctx, draft.Base, sources, wake)
 		ready <- debugStart{session, err}
 		wake()
 	}()
@@ -77,9 +82,6 @@ func (w *Workbench) startDebug() {
 
 func (w *Workbench) debugSourceChanged() {
 	if w.debug.cancel == nil || w.debug.stopping {
-		return
-	}
-	if _, committed := w.doc.SourceSnapshot(); !committed {
 		return
 	}
 	if w.doc.Dirty() {
@@ -100,16 +102,18 @@ func (w *Workbench) stopDebug() {
 	d.update.stop()
 	d.control.stop()
 	w.clearInspection()
-	for _, bp := range w.doc.Breakpoints() {
-		w.doc.SetBreakpointState(bp.Line, editor.BreakpointPending)
-	}
+	d.bindings, d.sent, d.opened, d.skipped = nil, nil, nil, nil
+	w.projectBreakpoints()
 }
 
 // CloseDebugger runs after the window loop. A launch still connecting must be
 // canceled and joined even when its first wake never reached the window.
 func (w *Workbench) CloseDebugger() {
 	w.stopDebug()
-	d := &w.debug
+	w.debug.join()
+}
+
+func (d *debugState) join() {
 	if d.starting != nil {
 		d.session = (<-d.starting).session
 		d.starting = nil
@@ -119,14 +123,6 @@ func (w *Workbench) CloseDebugger() {
 		d.state = d.session.Snapshot()
 	}
 	d.session, d.cancel, d.stopping = nil, nil, false
-}
-
-func (w *Workbench) debugBreakpointsChanged() {
-	d := &w.debug
-	if d.cancel != nil && !d.stopping {
-		d.changed = true
-		w.files.wake()
-	}
 }
 
 func (d *debugState) canControl(command dap.Command) bool {
@@ -178,6 +174,10 @@ func (w *Workbench) wakeDebug() {
 				d.state.Phase = dap.Ended
 				if !d.stopping {
 					d.state.Phase, d.state.Failure = dap.Failed, result.err.Error()
+					if invalid, ok := result.err.(delve.InvalidSources); ok {
+						w.bpView.invalid = invalid
+						w.bpView.review = true
+					}
 				}
 			}
 		default:
@@ -213,25 +213,4 @@ func (w *Workbench) wakeDebug() {
 		w.syncBreakpoints()
 	}
 	w.syncInspection()
-}
-
-func (w *Workbench) syncBreakpoints() {
-	d := &w.debug
-	d.changed = false
-	lines := w.breakpointLines()
-	if !slices.Equal(d.lines, lines) {
-		d.lines = lines
-		session, source := d.session, dap.SourceBreakpoints{Path: w.doc.Path(), Lines: lines}
-		startWindowJob(&d.update, w.files.wake, func(ctx context.Context) error {
-			return session.SetBreakpoints(ctx, source)
-		})
-		return
-	}
-	for _, bp := range d.state.Breakpoints {
-		state := editor.BreakpointRejected
-		if bp.Verified && sameFilePath(filepath.Clean(bp.Path), w.doc.Path()) {
-			state = editor.BreakpointVerified
-		}
-		w.doc.SetBreakpointBinding(bp.RequestedLine, bp.Line, state)
-	}
 }

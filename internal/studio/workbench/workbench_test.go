@@ -16,7 +16,7 @@ func openWorkbench(t testing.TB, layout Layout) (*Workbench, *app.Driver) {
 	t.Helper()
 	invalidator := new(app.Invalidator)
 	w := New(layout, invalidator.Invalidate)
-	page := ui.NewPage(ui.PageConfig{View: w.View})
+	page := ui.NewPage(ui.PageConfig{View: w.View, Theme: w.Theme()})
 	d, err := app.NewDriver(desktop.Configure(page, app.Config{Width: 1080, Height: 680, Invalidator: invalidator, OnWake: w.Wake, OnFocusLost: w.DismissCompletion, OnDeactivate: w.DismissCompletion}), nil)
 	if err != nil {
 		t.Fatal(err)

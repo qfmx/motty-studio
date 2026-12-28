@@ -20,6 +20,16 @@ const studioName = "Motty Studio"
 
 // Run opens the Studio window and blocks until it closes.
 func Run(path string, language *lsp.Config, debugger *delve.Config) error {
+	// A directory argument follows the same restricted flow as Open Folder.
+	// Explicit tool flags retain their original single-file semantics.
+	folder := false
+	if path != "" {
+		info, err := os.Stat(path)
+		folder = err == nil && info.IsDir()
+		if folder && (language != nil || debugger != nil) {
+			return fmt.Errorf("open a source file, not a folder, when using explicit language or debug tools")
+		}
+	}
 	profile, err := userProfile()
 	if err != nil {
 		return err
@@ -39,6 +49,13 @@ func Run(path string, language *lsp.Config, debugger *delve.Config) error {
 	}
 	invalidator := new(app.Invalidator)
 	window := workbench.New(initial, invalidator.Invalidate)
+	defer window.ShutdownProject()
+	window.LoadPreferences(profile.configDir)
+	defer func() {
+		if err := window.ClosePreferences(); err != nil {
+			logger.Printf("Studio preferences: %v", err)
+		}
+	}()
 	if debugger != nil {
 		window.ConfigureDelve(*debugger)
 		defer window.CloseDebugger()
@@ -56,6 +73,8 @@ func Run(path string, language *lsp.Config, debugger *delve.Config) error {
 
 	err = app.RunApplication(func(application *app.Application) error {
 		application.OnQuitRequest(window.RequestClose)
+		window.RefreshTheme()
+		stopAppearance := app.WatchSystemAppearance(func() { window.RefreshTheme(); invalidator.Invalidate() })
 		_, err := desktop.OpenWindow(application, app.Config{
 			Title:          ProductName,
 			Class:          profileName,
@@ -68,9 +87,15 @@ func Run(path string, language *lsp.Config, debugger *delve.Config) error {
 			OnFocusLost:    window.DismissCompletion,
 			OnDeactivate:   window.DismissCompletion,
 			OnCloseRequest: window.RequestClose,
-		}, ui.PageConfig{View: window.View, FollowSystemTheme: true})
+			OnClosed:       stopAppearance,
+		}, ui.PageConfig{View: window.View, Theme: window.Theme()})
+		if err != nil {
+			stopAppearance()
+		}
 		if err == nil {
-			if path != "" {
+			if folder {
+				window.OpenProject(path)
+			} else if path != "" {
 				window.OpenPath(path)
 			}
 			logger.Printf("started pid=%d", os.Getpid())

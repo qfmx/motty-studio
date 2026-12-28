@@ -128,6 +128,9 @@ func (d *debugLines) decorate(snapshot *components.CodeEditorSnapshot, theme *gf
 			color.Alpha *= 0.6
 		case BreakpointRejected:
 			color = theme.MutedForeground
+		case BreakpointDisabled:
+			color = theme.MutedForeground
+			color.Alpha *= 0.45
 		}
 		d.markers = append(d.markers, components.CodeEditorGutterMarker{Line: bp.displayLine() - 1, Color: color})
 	}
