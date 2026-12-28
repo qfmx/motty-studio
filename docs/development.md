@@ -22,6 +22,9 @@ Use `make dev` to rebuild and restart when a Go file in this repository or
 `../viva` changes. Watch mode needs `fswatch`; one-shot mode does not.
 `tools/dev.sh --once` is the same entry point as `make run`.
 
+For the separate Motty Studio entry point and profiles, see the
+[Studio development guide](motty-studio-development.zh-CN.md).
+
 ## Inspecting the interface
 
 A development build has an inspector: press Command+Option+Shift+I (Control+Alt+Shift+I on

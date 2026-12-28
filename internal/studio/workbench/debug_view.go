@@ -1,0 +1,185 @@
+package workbench
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/keymap"
+	"github.com/vivaui/viva/ui"
+	"motty/internal/studio/dap"
+)
+
+const (
+	debugStartAction dap.Command = "launch"
+	debugStopAction  dap.Command = "disconnect"
+)
+
+var debugActions = []struct {
+	command dap.Command
+	label   string
+	mods    gfx.Modifiers
+	key     string
+}{
+	{debugStartAction, "Start Debugging", ui.Shift, "f9"},
+	{dap.Continue, "Continue", 0, "f9"},
+	{dap.Pause, "Pause", 0, ""},
+	{dap.Next, "Step Over", 0, "f8"},
+	{dap.StepIn, "Step Into", 0, "f7"},
+	{dap.StepOut, "Step Out", ui.Shift, "f8"},
+	{debugStopAction, "Stop", ui.Primary, "f2"},
+}
+
+func (w *Workbench) debugEnabled(command dap.Command) bool {
+	switch command {
+	case debugStartAction:
+		return w.canDebug()
+	case debugStopAction:
+		return w.debug.cancel != nil && !w.debug.stopping
+	default:
+		return w.debug.canControl(command)
+	}
+}
+
+func (w *Workbench) runDebugAction(command dap.Command) {
+	switch command {
+	case debugStartAction:
+		w.startDebug()
+	case debugStopAction:
+		w.stopDebug()
+	default:
+		w.debugControl(command)
+	}
+}
+
+func (w *Workbench) debugShortcuts() {
+	if w.debug.config == nil {
+		return
+	}
+	for _, action := range debugActions {
+		if action.key != "" && ui.Shortcut(action.mods, action.key) && w.debugEnabled(action.command) {
+			ui.After(func() { w.runDebugAction(action.command) })
+		}
+	}
+}
+
+// Viva leaves unmodified and Shift-only chords to the focused text control.
+func (w *Workbench) debugKey(event gfx.KeyEvent) bool {
+	for _, action := range debugActions {
+		chord, ok := keymap.Parse(action.mods, action.key)
+		if ok && event.Key == chord.Key && event.Modifiers == action.mods && w.debugEnabled(action.command) {
+			w.runDebugAction(action.command)
+			return true
+		}
+	}
+	return false
+}
+
+func (w *Workbench) debugStatus() string {
+	d := &w.debug
+	switch {
+	case d.stopping:
+		return "Stopping…"
+	case d.starting != nil:
+		return "Starting Delve…"
+	case d.state.Failure != "":
+		return d.state.Failure
+	case d.message != "":
+		return d.message
+	case d.control.done != nil && d.state.Stop != nil:
+		return "Resuming…"
+	case d.state.Stop != nil:
+		status := "Paused: " + d.state.Stop.Reason
+		if f := d.inspection.frame(); f != nil {
+			status += " · " + frameLocation(*f)
+		}
+		return status
+	case d.state.HasExitCode:
+		return fmt.Sprintf("Exited with code %d", d.state.ExitCode)
+	case d.session != nil:
+		return "Delve: " + string(d.state.Phase)
+	case !d.config.CanDebug(w.doc.Path()):
+		if d.config.Root != "" {
+			return "Open a Go file in the selected source tree."
+		}
+		return "Open a Go file in the selected package."
+	case w.doc.Dirty():
+		return "Save changes before debugging."
+	case d.state.Phase == dap.Ended:
+		return "Stopped"
+	default:
+		return "Ready to debug this Go package."
+	}
+}
+
+func (w *Workbench) debugView() {
+	d := &w.debug
+	ui.Column().Grow(1).PadX(14).PadY(4).Children(func() {
+		ui.Row().Height(32).Gap(6).Items(ui.Center).Children(func() {
+			for _, action := range debugActions {
+				if (action.command == debugStartAction) != (d.cancel == nil) {
+					continue
+				}
+				ui.Key(action.label)
+				button := ui.Button(action.label).Small().Outline().Disabled(!w.debugEnabled(action.command))
+				if chord, ok := keymap.Parse(action.mods, action.key); ok {
+					button.Tooltip(chord.Label())
+				}
+				if button.Clicked() {
+					ui.After(func() { w.runDebugAction(action.command) })
+				}
+			}
+			ui.Text(w.debugStatus()).Grow(1).FontSize(12).Bold().Ellipsis().EllipsisTooltip(true)
+		})
+		if p := d.inspection; p != nil && p.session.IsPaused(p.stopID) {
+			ui.KeyInt(int(p.stopID))
+			ui.Row().Grow(1).Gap(8).Children(func() {
+				ui.Column().WidthPercent(33).Clip().Children(func() { w.stackView(p) })
+				ui.Row().Width(1).Background(ui.PageTheme().Border)
+				ui.Column().Grow(1).Clip().Children(func() { w.variablesView(p) })
+				ui.Row().Width(1).Background(ui.PageTheme().Border)
+				ui.Column().WidthPercent(24).Clip().Children(func() {
+					ui.Text("Console").Bold().FontSize(12)
+					w.debugConsole()
+				})
+			})
+			return
+		}
+		target := "Go package: " + d.config.Dir
+		if d.config.Root != "" {
+			target += "   ·   Sources: " + d.config.Root
+		}
+		ui.Text(target + "   ·   Delve: " + d.config.Command).FontSize(12).Muted().Ellipsis().EllipsisTooltip(true)
+		w.debugConsole()
+	})
+}
+
+func frameLocation(f dap.StackFrame) string {
+	name := f.Source.Name
+	if f.Source.Path != "" {
+		name = filepath.Base(f.Source.Path)
+	}
+	if name == "" {
+		return "no source"
+	}
+	return fmt.Sprintf("%s:%d", name, f.Line)
+}
+
+func (w *Workbench) debugConsole() {
+	d := &w.debug
+	ui.Scroll().Grow(1).FillWidth().Children(func() {
+		ui.Column().FillWidth().Children(func() {
+			if d.state.Configured && d.session != nil {
+				for _, bp := range d.state.Breakpoints {
+					if !bp.Verified {
+						ui.Text(fmt.Sprintf("Unbound breakpoint at line %d: %s", bp.RequestedLine, bp.Message)).FontSize(12).Ellipsis().EllipsisTooltip(true)
+					}
+				}
+			}
+			for _, out := range d.state.Output {
+				ui.Text(strings.TrimRight(out.Text, "\r\n")).FontSize(12).Ellipsis().EllipsisTooltip(true)
+			}
+		})
+	})
+}

@@ -1,0 +1,202 @@
+# Motty Studio 开发启动与工作台
+
+Studio 和 Motty 共用此 Go 模块及同级 `../viva` 源码，但使用独立的桌面应用入口。从仓库根目录在两个终端分别运行：
+
+```powershell
+# Motty Studio Dev
+go run -tags dev ./cmd/studio
+```
+
+```powershell
+# Motty Dev（现有入口）
+go run -tags dev ./cmd/motty
+```
+
+Studio 启动后打开独立的原生工作台；关闭窗口会结束 Studio 进程，不会关闭 Motty。不带 `-tags dev` 时窗口标题是 `Motty Studio`，使用另一套目录。
+
+## Windows 路径
+
+| 用途 | Studio 开发版 | Studio 默认构建 |
+| --- | --- | --- |
+| 配置根目录 | `%APPDATA%\motty-studio-dev` | `%APPDATA%\motty-studio` |
+| 应用日志 | `%APPDATA%\motty-studio-dev\logs\studio.log` | `%APPDATA%\motty-studio\logs\studio.log` |
+| 布局偏好 | `%APPDATA%\motty-studio-dev\layout.json` | `%APPDATA%\motty-studio\layout.json` |
+| 缓存根目录（预留，尚未创建） | `%LOCALAPPDATA%\motty-studio-dev` | `%LOCALAPPDATA%\motty-studio` |
+
+其他桌面平台通过 Go 的 `os.UserConfigDir()` 和 `os.UserCacheDir()` 解析基目录，使用相同的 Studio 子目录名。Studio 忽略 `MOTTY_DATA_DIR`，不读写 Motty 的配置数据库，也不接入 Motty 的凭据、自动更新或托盘服务。
+
+## ST-002 实机验收
+
+Windows 11 x64，Go `1.27.5`，Viva `cd9aa3176439f87c40c750761fbe82dedf08c5d6`。使用临时的 `APPDATA` 和 `LOCALAPPDATA`，并向两个进程传入同一个指向临时 Motty 配置的 `MOTTY_DATA_DIR`：
+
+- 同时观察到 `Motty Dev` 和 `Motty Studio Dev` 两个原生进程及窗口。Motty 正常呈现工作台，Studio 正常呈现欢迎页。
+- Motty 将 `config.db` 和 `logs\motty.log` 写入 `motty-dev`。Studio 只在 `motty-studio-dev\logs\studio.log` 写入启动日志，未在 `motty-dev` 下写入 Studio 文件。
+- 关闭 Studio 窗口后，Studio 日志记录 `exiting normally`、进程以 `0` 退出；Motty 窗口仍在运行。随后用 `go run -tags dev ./cmd/studio` 复验启动、关闭及日志写入，结果一致。
+- 两个临时进程均已退出。截图和日志保留在本机临时目录 `%TEMP%\motty-st002.z5d0id`，未纳入仓库。
+
+可分别运行以下命令检查两个构建变体的目录隔离和文件写入：
+
+```powershell
+go test ./cmd/studio ./internal/studio/...
+go test -tags dev ./cmd/studio ./internal/studio/...
+```
+
+## ST-003 工作台布局
+
+工作台由左侧项目面板、中央编辑区和底部工具窗口组成。底部可切换 Run、Debug、Terminal、Problems、Build、Git 和 Services。项目和工具面板展示空状态，不读取项目文件，也不启动终端、构建或调试任务。中央单编辑区已在 ST-004 接入 Viva CodeEditor。
+
+- 拖动竖向和横向分隔条可分别调节项目面板宽度、工具窗口高度。也可用 Tab 聚焦分隔条，再按方向键调节。缩小窗口时为编辑区和工具窗口保留最小空间。
+- `Ctrl+1`、`Ctrl+2`、`Ctrl+3` 分别聚焦项目面板、编辑区、工具窗口；目标面板若已收起，会先展开。`Ctrl+B`、`Ctrl+J` 分别开合项目面板和工具窗口，顶部也提供对应按钮。macOS 用 `Cmd` 代替 `Ctrl`。焦点在底部标签时，左右方向键切换标签，不调整分隔条。
+- 正常关闭 Studio 时保存变更后的分隔比例、面板开合与选中标签。窗口临时缩小不会覆盖首选分隔比例。损坏或版本不兼容的布局文件会记录到日志并保留原样，本次使用默认布局。
+
+**验收记录**：在 Windows 11 x64 原生窗口确认了三段布局、焦点反馈和项目面板开合；关闭后重新启动，确认项目面板的隐藏状态、Build 标签和分隔比例恢复。原生鼠标拖动未通过桌面自动化执行；两个方向的拖动、最小尺寸约束及面板内键盘路由通过 Viva 无头交互测试。Studio 默认与 `dev` 构建测试、Motty 启动相关回归、`go vet` 和 Viva 窗口审计均通过。截图及日志保存于本机临时目录 `%TEMP%\motty-st003.FrBspD`。
+
+## ST-004 Go 暂存编辑器
+
+运行 `go run -tags dev ./cmd/studio` 后，中央编辑区直接打开内存中的 `scratch.go`。它包含一段可编辑的 Go 示例。`Ctrl+2`（macOS 为 `Cmd+2`）将焦点放到文本控件。可以用鼠标拖选或 `Shift` 加方向键选择文本；`Ctrl+Z` / `Ctrl+Shift+Z`（macOS 使用 `Cmd`）或标题栏的 Undo / Redo 按钮可撤销和重做。
+
+编辑器使用 Viva 的同一个文本缓冲区处理文字、选区、组合输入和撤销历史，支持行号、当前行、匹配括号、Go 词法着色及缩进。词法着色仅用于小缓冲区（上限 128 KiB），不影响更长文本的编辑。未显式保存的暂存区重启后会恢复到内置示例；ST-005 已支持将其另存为文件。
+
+**验收记录**：在 Windows 11 原生窗口确认了 Go 高亮，通过 Windows UI Automation 插入 `中文输入验证🙂` 并回读，Undo / Redo 按钮分别移除和恢复文字。Viva 无头编辑驱动另行验证了预编辑到提交、中文与 emoji 的鼠标和键盘选区、一次撤销恢复原文本和选区，以及焦点切换不丢内容。未操作 Windows 拼音候选窗，原生系统输入法端到端仍待人工复验。Studio 默认与 `dev` 构建测试、Motty 启动回归、`go vet` 和 Viva 窗口审计通过。验收截图保存在本机临时目录 `%TEMP%\motty-st004.GTZ6CL`。
+
+## ST-005 打开和保存文档
+
+Studio 一次编辑一个本地文档。用工具栏 **New / Open / Save / Save As**，或使用 `Ctrl+N`、`Ctrl+O`、`Ctrl+S`、`Ctrl+Shift+S`（macOS 用 `Cmd` 代替 `Ctrl`）。也可以从仓库根目录直接打开指定文件：
+
+```powershell
+go run -tags dev ./cmd/studio "C:\path with spaces\main.go"
+```
+
+- 支持最大 4 MiB 的 UTF-8 普通文本文件。保存保留 BOM 和已有行的 LF、CRLF 或 CR，包括混合换行；新行用原文件中最常见的换行（并列优先 LF，再 CRLF、CR）。新建和暂存文档默认无 BOM、使用 LF。不支持的编码、二进制文件或超限文件会报错，不会替换当前编辑器内容。
+- 文件名后的 `*` 表示有未保存修改。打开其他文件、新建、重新加载或退出时，可以保存后继续、放弃修改或取消。**Save As** 只创建新目标，不覆盖已有文件，即使另一进程在位置选定后创建了它。
+- 保存已有文件前会校验磁盘文件的身份、元数据和字节，并在提交同目录暂存文件前再次核对。检测到文件变化、被移走或被替换时，保存会被拦截，并提供 **Keep Editing / Compare / Reload / Save Copy**。比较是只读观察，最多比较合计 512 KiB 的文本。文件系统的校验和重命名是两个操作，不提供与其他写入者之间的原子 compare-and-swap；当前也不主动监听文件变化。
+
+**验收记录**：在 Windows 11 原生 Studio 用命令行打开临时 Go 文件，通过界面编辑、保存并重启回读；磁盘字节验证了 UTF-8 BOM 和混合换行。另一次实测在保存前从外部修改文件，原生窗口显示冲突和两侧只读对比，磁盘内容未被覆盖；确认放弃内存编辑后成功重新加载了磁盘版本。原生选择器从界面打开后未完成端到端文件选择；Open 和 Save As 的后续流程、保存副本和未保存退出确认由 Viva 无头交互测试覆盖。截图保留在本机临时目录 `%TEMP%\motty-st005.PEbGtx`。
+
+## ST-006 大文件基准
+
+[实测基线与复现命令](motty-studio-st-006-benchmark.zh-CN.md)包括 10 万行、100 KiB、无换行超长单行、大段粘贴及 10 MiB 超限对照。当前 4 MiB 文件上限未变。
+
+## ST-007 断点栏和执行行
+
+- 单击编辑器行号左侧的断点栏可添加或移除断点；编辑区聚焦时也可按 `Ctrl+F8`（macOS 为 `Cmd+F8`）切换光标所在行的断点。断点按源码行而非屏幕行记录。新断点以浅红圆点显示，等待调试器验证；编辑器也支持显示已验证（红色）和无法绑定（灰色）的状态。绑定状态由 [ST-012 的 Delve 会话](#st-012-接入-delve)提供。
+- 点击行号右侧的折叠箭头可开合 Go 的多行花括号块；标题栏的 **A− / A+** 调节编辑器字号。折叠隐藏的断点不会移动到折叠标题行，展开后仍在原源码行。Go 折叠沿用词法扫描的 128 KiB 上限；超过上限仍可滚动、缩放并设置断点。
+- 未配置 Delve 时，把光标放到目标行，在底部 **Debug → Preview execution line** 可预览黄色执行标记；**Clear preview** 清除。执行位置接口会展开覆盖目标的折叠块并滚动到目标行；清除前不会折叠隐藏该行。该预览不运行程序。
+- 标记仅保存在当前打开的编辑器中，更换或重新打开文档时不恢复。普通编辑和撤销会跟踪仍存在的断点行；删除一行会移除该行的断点。提交源码改动后，执行标记清除、存留断点退回待验证。单独增删标记不会把文档标为已修改。
+
+**验收记录**：Viva 无头交互测试覆盖滚轮滚动、嵌套折叠、字号调整后按行号切换断点，执行行展开并滚入可见区，以及两种标记在同一行共存。另验证了文件切换、编辑和撤销、取消 IME 预编辑、文末空白区域不误设断点。十万行样例复跑 100 次滚动，P95 为 0.063 ms，152 B/op、12 allocs/op；该数字为本机无头采样，不是原生呈现耗时。未复测 Windows 多显示器 DPI 切换。
+
+## ST-008 补全浮窗和诊断标记
+
+- **补全**：在 Go 编辑器里按 `Ctrl+Space`；如果系统输入法占用了这个快捷键，可用 `Alt+/`（macOS 为 `Option+/`）。例如在 `scratch.go` 中把光标放在 `greet` 调用处，输入 `gre` 后触发补全。可继续键入缩小候选范围，按 `↑` / `↓` 选择，按 `Enter` / `Tab` 或单击候选提交，按 `Esc` 关闭。一次提交是一次撤销操作，不抢走编辑区焦点。
+- **位置与输入法**：候选浮窗对齐光标，靠近编辑区下边缘时可翻到上方；光标滚出视口时隐藏，滚回后恢复。切换面板、窗口失焦或进入中文预编辑时关闭，不接管输入法候选。诊断也不把已提交内容的偏移画到预编辑文本上；取消预编辑并恢复原文时，原标记会恢复。
+- **诊断**：选择底部 **Problems → Check Go syntax** 检查当前缓冲区（含未保存内容）。错误、警告和信息可分别显示为独立的下划线或点标记，末尾缺少 `}` 一类问题也可标在文末。点击问题行可展开相关折叠、定位源码并把焦点交回编辑器。源码变更后旧标记清除；可再次运行检查。
+- **范围**：本地补全只使用 Go 关键字、预声明标识符和当前文件中的标识符；本地检查只检查 Go 语法。两者上限均为 128 KiB，不启动 LSP，也不提供语义补全、自动导包或快速修复。编辑器按文档实例和修订校验服务结果，拒绝过期结果和落在 UTF-8 字符内部的范围；LSP 传输与 gopls 接入分别留给 ST-009 / ST-010。
+
+**验收记录**：Viva 无头交互测试覆盖中文预编辑、Unicode 补全及一次撤销、滚动锚点、浮窗边界和焦点切换、诊断与断点及执行标记共存、折叠跳转和修改后清除旧诊断。100 KiB 和十万行样例各复跑 100 次滚动，无浮窗时仍为 152 B/op、12 allocs/op。未进行原生 Windows 拼音候选窗的端到端实测。
+
+## ST-009 LSP 传输和文档同步
+
+Studio 默认不启动语言工具。协议联调时，可显式指定**可信**的本地 stdio 服务和工作区，参数直接传给子进程，不经过 shell。以下路径需替换为本机实际路径，`-lsp-arg` 可重复传入：
+
+```powershell
+go run -tags dev ./cmd/studio -lsp-command "C:\tools\lsp-server.exe" -lsp-root "C:\src\demo" "C:\src\demo\main.go"
+```
+
+- 打开工作区内有文件路径的 Go 文档才懒启动服务；暂存区和未保存到磁盘的新文档不启动。**Services** 面板显示会话状态和重启次数。服务停止读取或异常退出不会阻塞普通编辑；连续失败最多自动重启两次，恢复时先发送当前打开文档的最新未保存内容。
+- 初始化协商 UTF-8 或 UTF-16（默认 UTF-16）和同步能力。按能力发送 `didOpen`、全量或增量 `didChange`、`didSave`、`didClose`。同步的是编辑器的 UTF-8 / LF 文本，不改变文件保存时的 BOM 和换行格式。中文预编辑不发送，提交、粘贴、撤销和重做才产生已提交快照。待发送的连续编辑可合并，保存及文档切换保留顺序。
+- 请求关联文档实例、修订和连接代次；源文件变化会取消在途请求。带版本的诊断必须与当前线上的版本一致。未带版本的诊断只能按当前连接和已同步 URI 判断归属，协议无法判断服务器是否用旧文本生成。源码内容和子进程 stderr 不写入 Studio 日志；未声明的服务端请求不会触发本地编辑或命令执行。
+- 正常退出尝试 `didClose → shutdown → exit`，超时则终止进程并等待回收。本阶段仅提供通用请求和诊断接收接口，未把 LSP 结果连到补全或 Problems 面板，也未固定或自动发现 gopls；实际 gopls 联调属于 ST-010。工具不在沙箱中运行，仅对可信工作区启用。
+
+**验收记录**：使用测试二进制启动可控 stdio 假服务，覆盖分段消息、乱序与迟到响应、取消、全量与增量同步、保存屏障、同 URI 重开、崩溃重启后重发未保存文本、重试上限和关闭超时。Studio 无头测试验证打开、中文提交、撤销/重做、保存及切换文档，坐标测试覆盖中文、emoji、组合字符、CRLF 和 Windows 盘符、UNC、空格。复现：
+
+```powershell
+go test ./internal/studio/lsp ./internal/studio/workbench -count=1 -timeout 90s
+```
+
+## ST-010 接入 gopls
+
+本阶段在 Windows x64 实测 **gopls `v0.25.0`** 与 Go `1.27.5`。Studio 不下载、不捆绑 gopls，也不会因为打开 Go 文件而自动信任项目。用已安装的程序显式启用，例如在仓库根目录运行：
+
+```powershell
+$gopls = (Get-Command gopls -CommandType Application).Source
+& $gopls version
+$root = 'C:\src\demo' # 换成可信、已有 go.mod 的工作区
+$source = Join-Path $root 'main.go'
+go run -tags dev ./cmd/studio -gopls "$gopls" -lsp-root "$root" "$source"
+```
+
+- **语义补全**：`Ctrl+Space` 或 `Alt+/`。gopls 使用当前缓冲区，不要求先保存。同一候选带来的源码替换和附加文本编辑（例如导包）可一次撤销；暂不执行候选中的命令或 snippet。服务不可用时仍可使用本地词法补全。
+- **跳转定义**：把光标放在标识符内按 `F12`。支持未保存缓冲区中的定义和可信工作区内的跨包跳转。Studio 目前只保留一个打开的编辑器，离开未保存的文件时沿用 **保存并继续 / 放弃 / 取消** 提示。工作区外的标准库或依赖路径暂不打开。
+- **实时诊断**：gopls 推送的诊断出现在编辑器标记和 **Problems** 列表中；点击问题可定位。变更后旧标记失效，服务器返回新批次（包括空列表）时更新。手动 **Check Go syntax** 的结果和 gopls 批次分开管理。
+- 启动方式只用于可信工作区。`-gopls` 不自动下载依赖或 Go 工具链；缺失的依赖需事先准备。工具进程不在沙箱中。未指定 gopls 时，原有本地补全、语法检查和通用 `-lsp-command` 联调方式仍可用。
+
+**验收记录**：真实 gopls 子进程与 Viva 无头工作台联测了无外部依赖的小型 Go 模块。未保存的选择器可补全；修复未定义名称后收到空诊断批次；`F12` 可定位只在未保存缓冲区中出现的声明，也可跨包跳转并正确处理保存或取消。假服务还验证了失焦取消后迟到的候选不会重开浮窗。未在真实 Windows 桌面用拼音候选窗复测。
+
+```powershell
+$env:STUDIO_TEST_GOPLS = (Get-Command gopls -CommandType Application).Source
+go test ./internal/studio/workbench -run '^TestGoplsWorkspace$' -count=1 -timeout 95s
+```
+
+## ST-011 DAP 会话和事件处理
+
+`internal/studio/dap` 是独立的会话核心，不自动启动调试工具。ST-011 用假适配器覆盖协议时序，ST-012 接入真实 Delve 和编辑器标记，[ST-013](#st-013-栈帧作用域和变量) 接入 goroutine、栈帧、作用域和变量树。
+
+- 会话通过有界的 `Content-Length` 标准流收发 DAP JSON。`initialize` 成功后发送 `launch` / `attach`，收到 `initialized` 才逐文件发送完整断点集合；适配器支持时发送 `configurationDone`，不提前等待最终的 `launch` / `attach` 响应。
+- 断点快照区分请求行、实际绑定行和验证结果。处理 `stopped`、`continued`、`output`、`breakpoint`、`exited` 和 `terminated` 事件，保留有界的控制台尾部。继续和单步命令与当前暂停序号绑定；继续或再次暂停后，旧栈帧/变量查询失效，迟到结果不会覆盖新状态。
+- 用户停止时发送 `disconnect`。启动模式和附加模式遵循各自终止语义，不请求停止附加的外部目标。断开超时会关闭传输并回收本次启动的本地适配器；不接受适配器反向发来的终端或命令执行请求。协议和进程 IO 都不依赖 Viva 窗口线程。
+
+**验收记录**：可控假适配器覆盖拆分消息、先 `initialized` 后最终 `launch` 回包、断点实际行移动、暂停/继续/单步其中的事件与响应乱序、失效查询、退出码、附加模式断开、启动超时和异常断线。另用本地 stdio 假适配器验证：忽略 `disconnect` 时会被强制关闭并等待回收。真实 Delve 的复现步骤见下节。协议测试：
+
+```powershell
+go test ./internal/studio/dap ./internal/studio/stdioframe ./internal/studio/lsp -count=1 -timeout 60s
+```
+
+## ST-012 接入 Delve
+
+在 Windows x64、Go `1.27.5`、Delve `1.28.0` 上验证。Studio 不安装或捆绑 Delve。请从仓库根目录运行，使用已安装的可信 `dlv` 和[固定 Go 模块](../internal/studio/delve/testdata/sum/main.go)：
+
+```powershell
+$dlv = (Get-Command dlv -CommandType Application).Source
+& $dlv version
+$pkg = (Resolve-Path '.\internal\studio\delve\testdata\sum').Path
+go run -tags dev ./cmd/studio -dlv "$dlv" -debug-dir "$pkg" "$pkg\main.go"
+```
+
+1. 在第 6 行 `result := a + b` 左侧单击断点栏，或将光标放在该行按 `Ctrl+F8`。选择底部 **Debug → Start Debugging**（`Shift+F9`）。断点由浅红变红表示已验证，灰色表示无法绑定；黄色执行行来自暂停线程的实际栈顶。
+2. **Step Over**（`F8`）停到第 7 行。移除第 6 行的断点，在第 12 行 `fmt.Println(answer)` 增加断点，按 **Continue**（`F9`）运行到该行。再继续，输出 `5`，退出码为 `0`。
+3. 把断点改到第 11 行 `answer := sum(2, 3)`，再次启动。**Step Into**（`F7`）进入 `sum`，**Step Out**（`Shift+F8`）回到 `main`。用 **Stop**（`Ctrl+F2`）结束会话，执行行清除，断点回到待验证。运行中也可用 **Pause** 暂停。macOS 用 `Cmd` 代替 `Ctrl`。
+
+### 启动与边界
+
+- `-dlv` 和 `-debug-dir` 需同时指定绝对路径。启动调试会编译并执行该目录的整个 Go `main` 包，不只执行编辑器里的文件。工具不在沙箱中，仅对可信代码使用。默认不启用调试；配置后也要显式启动。可同时传入 ST-010 的 `-gopls` 和 `-lsp-root`。
+- 仅调试该目录内已保存的非测试 `.go` 源文件。启动前复核打开时或上次保存时的磁盘版本，不自动保存，也不持续监听外部修改。增删断点会向 Delve 发送完整集合；单文档模式下，提交源码修改、切换文档或另存到新路径会停止调试，保留编辑内容。收起面板不停止调试。栈顶在其他文件时只显示位置，不在当前文档画错行，也不自动打开适配器提供的文件。
+- Studio 只在 `127.0.0.1` 上短暂监听系统分配的端口，让 `dlv dap --client-addr` 回连一次。调试二进制放入独立临时目录，构建关闭自动依赖和工具链下载。停止或退出时先尝试 DAP `disconnect`，超时清理本次启动的工具进程树。Debug 面板显示有界的输出尾部，不向 Studio 日志写入程序输出。
+
+**验收记录**：真实 Delve 与 Viva 无头工作台在含中文和空格的临时路径上完成上述两轮操作，连续重复 10 次（20 个会话）均通过，结束后未观察到残留 `dlv` 或调试样例进程。另测启动中关闭、运行中暂停、暂停时编辑、运行中关闭和临时输出清理。未做原生桌面人工验收。暂停时的栈帧与变量查看见下节。
+
+```powershell
+$env:STUDIO_TEST_DLV = (Get-Command dlv -CommandType Application).Source
+go test ./internal/studio/workbench -run '^TestDelve(Workspace|Lifecycle)$' -count=1 -timeout 180s
+go test ./internal/studio/workbench -run '^TestDelveWorkspace$' -count=10 -timeout 240s
+```
+
+## ST-013 栈帧、作用域和变量
+
+沿用 [ST-012 的启动命令和固定样例](#st-012-接入-delve)。在 `main.go` 第 6 行打断点，按 `Shift+F9` 启动。暂停后 **Debug** 面板同时显示 goroutine 与调用栈、作用域与变量树、控制台。拖动工具窗口上边缘可以查看更多行。
+
+1. 左侧下拉框选择 goroutine。Delve 将 Go 的 goroutine 作为 DAP 线程提供，单步使用选中的 goroutine。默认选中暂停线程和栈顶。第 6 行暂停时，`main.sum` 的 **Locals** 中可见 `a: int = 2` 和 `b: int = 3`。Delve 将参数和局部变量放在同一作用域。
+2. 点击 `main.main` 栈帧，执行行定位到调用点（第 11 行），变量改为调用方的内容。点击 `main.sum` 回到第 6 行。切换栈帧只改变查看位置，不执行程序。其他文件的栈帧可查看变量和来源位置，但不会替换当前文档或在当前文件误标执行行。
+3. 按 `F8` 到第 7 行，查看 `result: int = 5`。按 `Shift+F8` 单步跳出；若仍在赋值行，按一次 `F8` 完成赋值。第 12 行 `main.main` 的 **Locals** 显示 `answer: int = 5`。按 `F9` 继续，变量树与执行标记清除，程序输出 `5` 并正常退出。
+
+默认展开第一个非高开销作用域。点击箭头展开或收起结构体、切片等子项；按适配器返回的数量和分页能力显示 **More variables** 或 **More frames**。单页请求最多 32 个索引项，未给出数量的作用域按整组读取并限制显示条数。每次暂停最多列出 512 个线程条目（另保留被截断的暂停线程）、每个线程最多 256 帧、每帧最多 32 个作用域和 512 个变量节点，变量树深度最多 12 层。暂不支持修改变量、表达式求值或 Watch。
+
+切换线程或栈帧会取消旧选择的查询。继续、单步、停止和断线会丢弃旧暂停的栈帧和变量引用；即使下一次暂停复用了相同的数字 ID，旧结果也不能回填。查询和解析在后台执行，不把变量内容写入 Studio 日志。
+
+**验收记录**：Windows x64、Go `1.27.5`、Delve `1.28.0` 与 Viva 无头工作台联测，核验了样例参数、切换调用方与被调用方、局部计算结果、调用方接收的返回值、继续后清理及退出码。另用结构体中的 35 项切片验证按需展开和翻页，第二页读到 `[34] = 42`。可控适配器测试覆盖缺少暂停线程 ID、切换 goroutine、旧栈帧的迟到变量、继续后的迟到作用域以及分页请求。未做原生桌面人工验收。
+
+```powershell
+go test ./internal/studio/dap ./internal/studio/workbench -run 'Inspection' -count=1 -timeout 60s
+$env:STUDIO_TEST_DLV = (Get-Command dlv -CommandType Application).Source
+go test ./internal/studio/workbench -run '^TestDelve(Inspection|VariableTree)$' -count=1 -timeout 180s
+```

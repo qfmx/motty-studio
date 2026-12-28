@@ -178,6 +178,12 @@ jobs:
           restore-keys: |
             go-build-${{ runner.os }}-${{ github.job }}-${{ hashFiles('motty/go.sum') }}-
             go-build-${{ runner.os }}-${{ github.job }}-
+      - name: Test Studio desktop entry and profile isolation
+        working-directory: motty
+        run: |
+          go test ./cmd/studio ./internal/studio/... -timeout 2m
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -tags dev ./cmd/studio ./internal/studio/... -timeout 2m
       - name: Test Windows desktop icon resources and owned shortcuts
         working-directory: motty
         run: go test ./cmd/motty -run '^TestDesktop' -timeout 2m
