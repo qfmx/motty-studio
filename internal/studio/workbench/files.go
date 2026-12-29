@@ -50,6 +50,7 @@ func (w *Workbench) runFile(verb string, do func() fileResult) {
 func (w *Workbench) Wake() {
 	w.wakeSaves()
 	w.wakeFolder()
+	w.wakeTree()
 	w.wakeOpen()
 	select {
 	case result := <-w.files.done:

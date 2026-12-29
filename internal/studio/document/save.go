@@ -39,7 +39,7 @@ func Destination(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir, err := resolveDirectory(filepath.Dir(absolute))
+	dir, err := ResolveDirectory(filepath.Dir(absolute))
 	if err != nil {
 		return "", err
 	}

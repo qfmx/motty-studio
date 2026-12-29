@@ -1,0 +1,135 @@
+package workbench
+
+import (
+	"path/filepath"
+
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/ui"
+	"motty/internal/workbench/icons"
+)
+
+func (t *projectTree) node(i int) ui.TreeNode {
+	n := t.rows[i]
+	return ui.TreeNode{Depth: n.depth, Branch: n.Type.IsDir(), Expanded: n.expanded, Selected: t.view.Selected() == i}
+}
+
+func (t *projectTree) content(i int) {
+	n := t.rows[i]
+	theme := ui.PageTheme()
+	ink, symbol := theme.Foreground, theme.MutedForeground
+	icon := icons.File
+	suffix := ""
+	switch {
+	case n.Type.IsDir():
+		icon = icons.FolderSolid
+		if n.expanded {
+			icon = icons.FolderOpen
+		}
+		switch {
+		case n.err != nil:
+			icon, symbol, suffix = icons.CircleAlert, theme.Danger, "Retry"
+		case t.jobs[n] != nil:
+			suffix = "Loading…"
+		case n.expanded && len(n.children) == 0:
+			suffix = "Empty"
+		}
+	case !n.Type.IsRegular():
+		icon, ink, suffix = icons.Link, theme.MutedForeground, "Skipped"
+	}
+	if t.view.Selected() == i {
+		ink, symbol = theme.AccentForeground, theme.AccentForeground
+	}
+	if !n.Type.IsDir() {
+		ui.Spacer().Width(14).Shrink(0)
+	}
+	ui.Icon(icon).Size(14, 14).Shrink(0).Color(symbol)
+	ui.Text(n.Name).FontSize(12).Color(ink).Grow(1).MinWidth(0).Ellipsis().EllipsisTooltip(true)
+	if suffix != "" {
+		ui.Text(suffix).FontSize(11).Color(symbol)
+	}
+}
+
+func treeButton(name string, icon gfx.Icon, disabled bool) bool {
+	return ui.Button(name).Icon(icon).IconOnly().Size(26, 26).Ghost().Disabled(disabled).Tooltip(name).Clicked()
+}
+
+func (w *Workbench) projectFiles() {
+	t, s := w.folder.tree, w.folder.current
+	busy := w.files.busy || w.files.batch != nil
+	ui.Row().Height(34).PadX(6).Items(ui.Center).Children(func() {
+		ui.Text("Project").Bold().FontSize(13).Grow(1)
+		if treeButton("Refresh Folder", icons.RotateCw, busy) {
+			ui.After(t.refresh)
+		}
+		if treeButton("Locate Current File", icons.LocateFixed, busy || w.doc.Path() == "") {
+			ui.After(w.locateDocument)
+		}
+		if treeButton("Copy Relative Path", icons.Copy, busy) {
+			path := filepath.ToSlash(t.selected().relative)
+			ui.After(func() {
+				if err := app.SetClipboardText(path); err != nil {
+					w.files.status = "Copy failed: " + err.Error()
+				} else {
+					w.files.status = "Copied " + path
+				}
+			})
+		}
+	})
+	line()
+	// Keep disclosure arrows active during reads: folding cancels that subtree.
+	if t.focus {
+		t.view.ScrollIntoView(t.view.Selected())
+	}
+	t.view.SelectedForeground = ui.PageTheme().AccentForeground
+	ui.Tree(&t.view, len(t.rows), t.view.Label, t.content).Grow(1).Basis(0).MinHeight(0).FillWidth().Scrollbars().Label("Project files")
+	if t.focus {
+		ui.Canvas().RequestFocus(t.view.RowID(t.view.Selected()))
+		t.focus = false
+	} else if t.view.HasFocus() {
+		// Viva Left/Right moves focus to a parent/child without changing the
+		// list selection. Keep the highlighted row and Copy Relative Path aligned.
+		first, last := t.view.Visible()
+		for i := max(0, first); i <= last && i < len(t.rows); i++ {
+			if ui.Canvas().Focused() == t.view.RowID(i) {
+				if t.view.Selected() != i {
+					t.view.Select(i)
+					w.files.wake()
+				}
+				break
+			}
+		}
+	}
+	if !busy {
+		if i, ok := t.view.Toggled(); ok {
+			n := t.rows[i]
+			ui.After(func() { t.toggle(n) })
+		} else if i, ok := t.view.Chosen(); ok {
+			n := t.rows[i]
+			ui.After(func() { w.chooseTreeNode(n) })
+		}
+	}
+	ui.Scroll().HeightPercent(25).MaxHeight(132).MinHeight(54).FillWidth().Children(func() {
+		ui.Column().FillWidth().PadX(8).Gap(4).Children(w.documentList)
+	})
+	line()
+	ui.Row().Height(32).PadX(6).Items(ui.Center).Children(func() {
+		if s.Trusted() {
+			ui.Text("Trusted · " + s.Root().Path()).FontSize(11).Grow(1).Ellipsis().EllipsisTooltip(true)
+			if treeButton("Revoke Trust", icons.Shield, busy) {
+				ui.After(func() { w.changeTrust(false) })
+			}
+		} else {
+			ui.Text("Restricted · " + s.Root().Path()).FontSize(11).Grow(1).Ellipsis().EllipsisTooltip(true)
+			if treeButton("Trust Folder…", icons.Lock, busy) {
+				w.folder.trustPrompt = true
+			}
+		}
+		if treeButton("Switch Folder", icons.FolderInput, busy) {
+			w.command("openFolder")
+		}
+		if treeButton("Close Project", icons.X, busy) {
+			w.command("closeProject")
+		}
+	})
+}

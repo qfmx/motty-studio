@@ -4,4 +4,4 @@ package document
 
 import "path/filepath"
 
-func resolveDirectory(path string) (string, error) { return filepath.EvalSymlinks(path) }
+func ResolveDirectory(path string) (string, error) { return filepath.EvalSymlinks(path) }

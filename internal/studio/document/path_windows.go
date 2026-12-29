@@ -9,7 +9,7 @@ import (
 
 // EvalSymlinks normalizes spelling and short names but may leave junctions
 // intact. Resolve the parent by handle even for a not-yet-created Save As file.
-func resolveDirectory(path string) (string, error) {
+func ResolveDirectory(path string) (string, error) {
 	dir, err := os.Open(path)
 	if err != nil {
 		return "", err

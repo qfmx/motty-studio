@@ -77,44 +77,18 @@ func (w *Workbench) documentList() {
 }
 
 func (w *Workbench) folderPanel() {
-	s := w.folder.current
-	busy := w.files.busy
-	if s == nil {
-		ui.Text("No project open").FontSize(13).Bold()
-		ui.Paragraph("Open a local folder to start a project in restricted mode.", 4).FontSize(12).Muted()
-		if ui.Button("Open Folder").Small().FillWidth().Disabled(busy).Clicked() {
-			w.command("openFolder")
-		}
-		w.documentList()
-		if len(w.prefs.history.Projects) > 0 {
-			if ui.Button("Manage Recent").Small().Outline().FillWidth().Disabled(busy).Clicked() {
-				w.command("recent")
-			}
-			w.recentList(false)
-		}
-		return
-	}
-	root := s.Root()
-	ui.Text(root.Name()).Bold().FontSize(14).Ellipsis().EllipsisTooltip(true)
-	ui.Text(root.Path()).FontSize(12).Muted().Ellipsis().EllipsisTooltip(true)
-	if s.Trusted() {
-		ui.Text("Trusted this session").FontSize(12)
-		if ui.Button("Revoke Trust").Small().Outline().FillWidth().Disabled(busy).Clicked() {
-			ui.After(func() { w.changeTrust(false) })
-		}
-	} else {
-		ui.Text("Restricted mode").FontSize(12)
-		if ui.Button("Trust Folder…").Small().Outline().FillWidth().Disabled(busy).Clicked() {
-			w.folder.trustPrompt = true
-		}
-	}
-	if ui.Button("Switch Folder").Small().Outline().FillWidth().Disabled(busy).Clicked() {
+	ui.Text("No project open").FontSize(13).Bold()
+	ui.Paragraph("Open a local folder to start a project in restricted mode.", 4).FontSize(12).Muted()
+	if ui.Button("Open Folder").Small().FillWidth().Disabled(w.files.busy).Clicked() {
 		w.command("openFolder")
 	}
-	if ui.Button("Close Project").Small().Ghost().FillWidth().Disabled(busy).Clicked() {
-		w.command("closeProject")
-	}
 	w.documentList()
+	if len(w.prefs.history.Projects) > 0 {
+		if ui.Button("Manage Recent").Small().Outline().FillWidth().Disabled(w.files.busy).Clicked() {
+			w.command("recent")
+		}
+		w.recentList(false)
+	}
 }
 
 func (w *Workbench) folderDialogs() {

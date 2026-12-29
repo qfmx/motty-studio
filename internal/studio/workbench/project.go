@@ -11,6 +11,7 @@ import (
 )
 
 type projectState struct {
+	tree                           *projectTree
 	current                        *workspace.Session
 	inspect                        func(context.Context, string) (workspace.Root, error)
 	check                          windowJob[folderResult]
@@ -151,6 +152,8 @@ func (w *Workbench) changeProject(root workspace.Root) {
 // resources while it joins them; no tool configuration crosses this boundary.
 func (w *Workbench) installProject(root workspace.Root) {
 	profile, wake, oldFile := w.prefs.profile, w.files.wake, w.bpDisk.file
+	w.folder.tree.stop()
+	w.folder.tree = nil
 	w.bpDisk = breakpointStorage{}
 	old, service := w.folder.current, w.language.service
 	w.unobserveSource()
@@ -166,6 +169,7 @@ func (w *Workbench) installProject(root workspace.Root) {
 			w.files.status = "Project closed"
 		} else {
 			w.folder.current = workspace.New(root, false)
+			w.folder.tree = newProjectTree(root, wake)
 			w.resetDocuments(editor.NewUntitled())
 			w.visitProject(root.Path())
 			w.files.status = "Opened folder: " + root.Path()
@@ -196,11 +200,14 @@ func (w *Workbench) changeTrust(trusted bool) {
 		return
 	}
 	apply := func() {
+		w.folder.tree.stop()
+		w.folder.tree = nil
 		w.folder.current = nil
 		w.runFile("Changing project trust", func() fileResult {
 			old.Close()
 			return fileResult{after: func() {
 				w.folder.current = workspace.New(old.Root(), trusted)
+				w.folder.tree = newProjectTree(old.Root(), w.files.wake)
 				w.files.status = "Project permissions updated"
 			}}
 		})
@@ -214,6 +221,7 @@ func (w *Workbench) changeTrust(trusted bool) {
 
 // ShutdownProject is called after the window loop, including abnormal exit.
 func (w *Workbench) ShutdownProject() {
+	w.folder.tree.stop()
 	w.bpDisk.file.Close()
 	w.cancelCheck()
 	if s := w.folder.current; s != nil {

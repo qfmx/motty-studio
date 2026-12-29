@@ -231,8 +231,8 @@ go test -tags dev ./internal/studio/workbench -run '^TestST014(Small|Motty)Works
 go run -tags dev ./cmd/studio .
 ```
 
-- **打开**：后台检查目录是否可列出，显示解析后的根名称和路径，打开空白 `Untitled.go`。`Cancel Check` 取消等待。再次选择同一根不会清空草稿。此阶段没有目录树，仍用 **Open** 或 `Ctrl+O` 打开文件，文件选择不受项目根限制。
-- **权限**：每个新会话默认 `Restricted mode`。`Trust Folder… → Trust Once` 只对本次会话授权，`Revoke Trust` 撤销授权并保留编辑内容。两种模式都不自动启动 Go、gopls、Delve、Git 或终端，不记住信任。工具发现和目录树分别在 ST-027、ST-018 实现。
+- **打开**：后台检查目录是否可列出，显示解析后的根名称和路径，打开空白 `Untitled.go`。`Cancel Check` 取消等待。再次选择同一根不会清空草稿。通过[项目树](#st-018)浏览项目内的普通文件。**Open** 或 `Ctrl+O` 仍可独立选择项目外的文件。
+- **权限**：每个新会话默认 `Restricted`。`Trust Folder… → Trust Once` 只对本次会话授权，`Revoke Trust` 撤销授权并保留编辑内容。两种模式都不自动启动 Go、gopls、Delve、Git 或终端，不记住信任。工具发现见 ST-027。
 - **切换与关闭**：`Switch Folder` 选择另一目录，`Close Project` 回到 `scratch.go`。存在未保存内容时可取消、放弃或保存后继续。保存失败、目标目录被替换都不切换项目。切换不继承旧会话授权。
 - **兼容已有命令行**：显式语言和调试参数继续搭配源文件使用，不与目录参数混用。从已配置工具的窗口打开文件夹时，先提示将停用旧工具；取消会保留原会话，确认并完成保存检查后才等待工具退出。若需重新启用，按 ST-010 / ST-012 的方式启动。
 
@@ -282,4 +282,28 @@ go test -tags dev ./internal/studio/editor ./internal/studio/workbench -run '^Te
 ```powershell
 go test -tags dev ./internal/studio/editor ./internal/studio/workbench -run '^TestST017' -count=1 -v
 go test -tags dev ./internal/studio/document -count=1
+```
+
+<a id="st-018"></a>
+
+## ST-018 项目目录树
+
+在 **File → Open Folder…** 选择项目。左侧 **Project** 面板自动列出根目录的第一层，目录排在文件前，同类按名称排序。未打开项目时仍显示欢迎页。项目树下方是独立滚动的 **Open Documents**，底部保留授权、切换和关闭项目入口。可将鼠标停在图标上查看操作名称。
+
+- **浏览**：单击目录展开或收起。`Ctrl+1` 将焦点放到树中，`↑`、`↓` 移动，`→` 展开或进入子项，`←` 收起或返回父目录，`Home` / `End` 跳到首尾。单击文件或按 `Enter` 打开，复用 ST-017 的文档实例、草稿及撤销历史。`Ctrl+2` 返回编辑区。
+- **Refresh Folder**：重新读取选中目录；选中文件时刷新其父目录。刷新会收起下级目录，不会替换已经打开的正文。外部文件变化自动监听属于 ST-021。
+- **Locate Current File**：按当前文件的项目相对路径逐层展开，滚动到目标行。未命名草稿不可定位，项目外文件不展开。**Copy Relative Path** 复制选中项相对项目根的路径，以 `/` 分隔，根目录为 `.`。
+- **取消与重试**：目录显示 `Loading…` 时收起即可取消；权限不足或目录失效会显示 `Retry`，查看状态栏原因，修复后再次展开。切换项目或收起父目录会取消相关读取，迟到结果不能重新展开节点。
+- **边界**：受限模式可浏览，不执行项目程序。树内符号链接、Windows 目录联接及特殊文件标为 `Skipped`，不会沿链接递归。读取前校验根目录身份，通过 `os.Root` 访问项目内路径。若项目根已被替换，请重新打开项目。
+
+**验证**：[枚举与根身份](../internal/studio/workspace/directory_test.go)、[Viva 无头交互](../internal/studio/workbench/tree_test.go)和 [Windows 联接循环](../internal/studio/workbench/tree_windows_test.go)覆盖单层读取、取消、权限错误重试、迟到结果、键盘焦点、最小窗口、万行虚拟滚动、复制路径、定位、保存和复用草稿。原生桌面尚未人工复验。
+
+**万文件实测**：Windows 11 x64，Go 1.27.5，开发版无头工作台，2026-12-29。临时目录内创建 10,000 个空文件，在全包回归中首次打开至首屏可浏览为 77.3 ms，刷新至首屏为 122.3 ms。计时包括目录枚举、排序和首屏布局，不含创建或清理样例、原生 GPU 呈现。两次测量都可能命中操作系统缓存，未清空系统缓存，不作为冷启动数据。
+
+```powershell
+go test -tags dev ./internal/studio/workspace ./internal/studio/workbench -run '^TestST018' -count=1 -v
+# 另测真实目录，测试结束后清理临时文件
+$env:STUDIO_TEST_TREE_10K = '1'
+go test -tags dev ./internal/studio/workbench -run '^TestST018RealDirectory10K$' -count=1 -timeout 180s -v
+Remove-Item Env:STUDIO_TEST_TREE_10K
 ```

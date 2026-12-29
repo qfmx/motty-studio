@@ -122,6 +122,21 @@ func Open(path string) (Opened, error) {
 	if err != nil {
 		return Opened{}, err
 	}
+	return decoded(v)
+}
+
+// OpenAt reads a project-tree file through the checked root, not through
+// its display path. Keep an absolute baseline for subsequent saves.
+func OpenAt(root *os.Root, relative string) (Opened, error) {
+	v, err := readLocalVersion(relative, root.Lstat, root.Open)
+	if err != nil {
+		return Opened{}, err
+	}
+	v.path = filepath.Join(root.Name(), relative)
+	return decoded(v)
+}
+
+func decoded(v Version) (Opened, error) {
 	value, format, labels, err := decode(v.data)
 	if err != nil {
 		return Opened{}, err

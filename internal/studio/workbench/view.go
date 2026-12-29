@@ -34,8 +34,16 @@ func (w *Workbench) toolbar() {
 }
 
 func (w *Workbench) projectView() {
+	if w.focusNext == projectPane && w.folder.tree != nil {
+		w.focusNext = 0
+		w.folder.tree.focus = true
+	}
 	w.panel("project", "Project panel", projectPane).Width(w.project.Pos).
 		Background(ui.PageTheme().Card).Children(func() {
+		if w.folder.tree != nil {
+			w.projectFiles()
+			return
+		}
 		paneHeading("Project")
 		ui.Scroll().Grow(1).FillWidth().Children(func() {
 			ui.Column().FillWidth().Pad(14).Gap(7).Children(w.folderPanel)

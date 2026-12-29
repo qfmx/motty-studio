@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"motty/internal/studio/document"
 )
 
 // Root is a validated directory, not just a display name or a path prefix.
@@ -36,20 +38,20 @@ func Inspect(ctx context.Context, path string) (Root, error) {
 	if err != nil {
 		return Root{}, err
 	}
-	resolved, err := filepath.EvalSymlinks(abs)
+	// Opening a non-directory directly can block on a named pipe.
+	target, err := os.Stat(abs)
+	if err != nil {
+		return Root{}, err
+	}
+	if !target.IsDir() {
+		return Root{}, fmt.Errorf("not a directory: %s", abs)
+	}
+	resolved, err := document.ResolveDirectory(abs)
 	if err != nil {
 		return Root{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return Root{}, err
-	}
-	// Opening a non-directory directly can block on a named pipe.
-	target, err := os.Stat(resolved)
-	if err != nil {
-		return Root{}, err
-	}
-	if !target.IsDir() {
-		return Root{}, fmt.Errorf("not a directory: %s", resolved)
 	}
 	dir, err := os.Open(resolved)
 	if err != nil {
