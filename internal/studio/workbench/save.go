@@ -195,6 +195,9 @@ func (w *Workbench) wakeSaves() {
 		default:
 		}
 	}
+	if changed {
+		w.draftsChanged()
+	}
 	if changed && !w.saving() {
 		w.advanceBatch()
 	}

@@ -74,6 +74,7 @@ func (w *Workbench) AttachLanguage(service *lsp.Service) {
 
 func (w *Workbench) unobserveSource() {
 	w.doc.DismissCompletion()
+	w.doc.OnFindKey = nil
 	w.doc.OnDebugKey, w.doc.OnBreakpointsChanged = nil, nil
 	w.doc.OnSourceChanged, w.doc.OnCompletion, w.doc.OnCompletionDismissed, w.doc.OnDefinition, w.doc.CompletionValid = nil, nil, nil, nil, nil
 	w.language.completion.stop()
@@ -82,6 +83,7 @@ func (w *Workbench) unobserveSource() {
 }
 
 func (w *Workbench) observeSource() {
+	w.doc.OnFindKey = w.findKey
 	w.doc.OnBreakpointsChanged = func() { w.captureBreakpoints(true) }
 	w.doc.OnSourceChanged = func() {
 		if w.doc.Composing() {

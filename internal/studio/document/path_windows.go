@@ -1,8 +1,10 @@
 package document
 
 import (
+	"fmt"
 	"os"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/windows"
 )
@@ -31,4 +33,7 @@ func ResolveDirectory(path string) (string, error) {
 		}
 		return strings.TrimPrefix(name, `\\?\`), nil
 	}
+}
+func fileIdentity(info os.FileInfo) string {
+	return fmt.Sprint(info.Sys().(*syscall.Win32FileAttributeData).CreationTime.Nanoseconds())
 }

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/base"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"motty/internal/workbench/icons"
@@ -14,7 +15,8 @@ func (t *projectTree) node(i int) ui.TreeNode {
 	return ui.TreeNode{Depth: n.depth, Branch: n.Type.IsDir(), Expanded: n.expanded, Selected: t.view.Selected() == i}
 }
 
-func (t *projectTree) content(i int) {
+func (w *Workbench) treeContent(i int) {
+	t := w.folder.tree
 	n := t.rows[i]
 	theme := ui.PageTheme()
 	ink, symbol := theme.Foreground, theme.MutedForeground
@@ -44,7 +46,8 @@ func (t *projectTree) content(i int) {
 		ui.Spacer().Width(14).Shrink(0)
 	}
 	ui.Icon(icon).Size(14, 14).Shrink(0).Color(symbol)
-	ui.Text(n.Name).FontSize(12).Color(ink).Grow(1).MinWidth(0).Ellipsis().EllipsisTooltip(true)
+	name := ui.Text(n.Name).FontSize(12).Color(ink).Grow(1).MinWidth(0).Ellipsis().EllipsisTooltip(true).LabelFor(t.view.RowID(i))
+	ui.ContextMenu(name, func(items *ui.MenuItems) { w.nodeActions(items, n) })
 	if suffix != "" {
 		ui.Text(suffix).FontSize(11).Color(symbol)
 	}
@@ -58,7 +61,7 @@ func (w *Workbench) projectFiles() {
 	t, s := w.folder.tree, w.folder.current
 	busy := w.files.busy || w.files.batch != nil
 	ui.Row().Height(34).PadX(6).Items(ui.Center).Children(func() {
-		ui.Text("Project").Bold().FontSize(13).Grow(1)
+		w.operationMenu(busy)
 		if toolIconButton("Refresh Folder", icons.RotateCw, busy) {
 			ui.After(t.refresh)
 		}
@@ -82,7 +85,18 @@ func (w *Workbench) projectFiles() {
 		t.view.ScrollIntoView(t.view.Selected())
 	}
 	t.view.SelectedForeground = ui.PageTheme().AccentForeground
-	ui.Tree(&t.view, len(t.rows), t.view.Label, t.content).Grow(1).Basis(0).MinHeight(0).FillWidth().Scrollbars().Label("Project files")
+	t.view.CanDrop = func(from, to int, where ui.TreeDrop) bool {
+		if busy || where != base.TreeDropInside || from <= 0 || to < 0 || from >= len(t.rows) || to >= len(t.rows) || !t.rows[to].Type.IsDir() {
+			return false
+		}
+		for n := t.rows[to]; n != nil; n = n.parent {
+			if n == t.rows[from] {
+				return false
+			}
+		}
+		return true
+	}
+	ui.Tree(&t.view, len(t.rows), t.view.Label, w.treeContent).Grow(1).Basis(0).MinHeight(0).FillWidth().Scrollbars().Label("Project files")
 	if t.focus {
 		ui.Canvas().RequestFocus(t.view.RowID(t.view.Selected()))
 		t.focus = false
@@ -101,7 +115,10 @@ func (w *Workbench) projectFiles() {
 		}
 	}
 	if !busy {
-		if i, ok := t.view.Toggled(); ok {
+		if drop, ok := t.view.Dropped(); ok && t.view.CanDrop(drop.From, drop.To, drop.Where) {
+			n, dest := t.rows[drop.From], t.rows[drop.To]
+			ui.After(func() { w.prepareOperation(n, "Move", filepath.Join(dest.relative, n.Name)) })
+		} else if i, ok := t.view.Toggled(); ok {
 			n := t.rows[i]
 			ui.After(func() { t.toggle(n) })
 		} else if i, ok := t.view.Chosen(); ok {

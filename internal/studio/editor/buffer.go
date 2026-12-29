@@ -17,29 +17,35 @@ import (
 // Document owns Viva's only text and undo store. Views borrow the live
 // selection one at a time; detaching the last view does not drop the history.
 type Document struct {
-	buffer            *text.Editor
-	version           document.Version
-	format            document.Format
-	name              string
-	active            *Editor
-	revision, journal uint64
-	preedit           bool
-	before            string
-	late              *document.Draft
-	checked           uint64
+	diagnostics, serviceDiagnostics diagnosticState
+	buffer                          *text.Editor
+	version                         document.Version
+	format                          document.Format
+	name                            string
+	active                          *Editor
+	revision, journal               uint64
+	preedit                         bool
+	before                          string
+	late                            *document.Draft
+	checked                         uint64
 }
 
 type Editor struct {
 	*Document
-	selection             text.Range
-	languageName          string
-	canvas                codeeditor.Canvas
-	code                  components.CodeEditor
-	snapshot              components.CodeEditorSnapshot
-	debug                 debugLines
-	completion            completionState
-	diagnostics           diagnosticState
-	serviceDiagnostics    diagnosticState
+	selection     text.Range
+	restoreScroll *Position
+	detachedStart int
+	detachedEnd   int
+	detachedRev   uint64
+	OnActivate    func()
+	OnFindKey     func(gfx.KeyEvent) bool
+	languageName  string
+	canvas        codeeditor.Canvas
+	code          components.CodeEditor
+	snapshot      components.CodeEditorSnapshot
+	debug         debugLines
+	completion    completionState
+
 	diagnosticLayers      [4 * severityCount]components.CodeEditorIndicatorLayer
 	folds                 components.CodeEditorFoldState
 	gutter                gfx.Rect
@@ -90,6 +96,7 @@ func (d *Document) NewView() *Editor {
 		LineNumbers: true, CurrentLine: true, MatchBrackets: true,
 		FontSize: 14, TabWidth: 4, ShowCaret: true, ShowIndentGuides: true,
 	}
+	s.captureSelection()
 	s.debug.revision = d.buffer.TrackLineEdits()
 	if d.active == nil {
 		s.Activate()
@@ -106,6 +113,7 @@ func (s *Editor) Activate() bool {
 	if s.active != nil && !s.active.Detach() {
 		return false
 	}
+	s.followEdits()
 	s.active = s
 	s.snapshot.ReadOnly = false // discard the prior frame’s transient operation lock
 	s.buffer.SetSelection(s.selection)
@@ -128,6 +136,7 @@ func (s *Editor) Detach() bool {
 	if s.buffer.Caret() == s.selection.Start {
 		s.selection.Start, s.selection.End = s.selection.End, s.selection.Start
 	}
+	s.captureSelection()
 	s.buffer.BreakUndoGroup()
 	s.active = nil
 	return true
@@ -284,5 +293,13 @@ func (s *Editor) sourceChanged() {
 	s.Revision()
 	if s.OnSourceChanged != nil {
 		s.OnSourceChanged()
+	}
+}
+
+func (s *Document) Relocate(path string) {
+	s.version = s.version.Relocated(path)
+	s.name = filepath.Base(path)
+	if s.active != nil {
+		s.active.configureLanguage()
 	}
 }

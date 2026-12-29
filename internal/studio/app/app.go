@@ -20,6 +20,11 @@ const studioName = "Motty Studio"
 
 // Run opens the Studio window and blocks until it closes.
 func Run(path string, language *lsp.Config, debugger *delve.Config) error {
+	return RunWithTools(path, language, debugger, nil)
+}
+
+// RunWithTools records folder-only executable overrides without granting trust.
+func RunWithTools(path string, language *lsp.Config, debugger *delve.Config, paths map[string]string) error {
 	// A directory argument follows the same restricted flow as Open Folder.
 	// Explicit tool flags retain their original single-file semantics.
 	folder := false
@@ -51,6 +56,8 @@ func Run(path string, language *lsp.Config, debugger *delve.Config) error {
 	window := workbench.New(initial, invalidator.Invalidate)
 	defer window.ShutdownProject()
 	window.LoadPreferences(profile.configDir)
+	window.MonitorFiles()
+	window.SetGoPaths(paths)
 	defer func() {
 		if err := window.ClosePreferences(); err != nil {
 			logger.Printf("Studio preferences: %v", err)

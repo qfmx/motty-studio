@@ -76,6 +76,9 @@ func (s *Editor) View(focus, busy bool) {
 	// Leave that wrapper presentational so Viva's text service uses the editor
 	// hit with its multiline geometry, pointer placement and IME caret anchor.
 	box.HitWith(box.N().ID, label, gfx.HitOptions{Role: gfx.RoleGroup, Presentational: true})
+	if s.OnActivate != nil && busy && ui.Canvas().Focused() == box.N().ID {
+		ui.After(s.OnActivate)
+	}
 	if !busy && s.IsGo() {
 		space := box.Shortcut(gfx.ModifierControl, " ")
 		alternate := box.Shortcut(gfx.ModifierAlt, "/")
@@ -102,6 +105,9 @@ func (s *Editor) key(event gfx.KeyEvent) gfx.EventResult {
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
 		return gfx.EventResult{} // no editing commands on gutter or scrollbar hits
+	}
+	if s.OnFindKey != nil && s.OnFindKey(event) {
+		return gfx.EventResult{Handled: true, Repaint: true}
 	}
 	if s.completionKey(event) {
 		return gfx.EventResult{Handled: true, Repaint: true}

@@ -38,7 +38,7 @@ func (w *Workbench) projectView() {
 		w.focusNext = 0
 		w.folder.tree.focus = true
 	}
-	w.panel("project", "Project panel", projectPane).Width(w.project.Pos).
+	w.panel("project", "Project panel", projectPane).Width(w.project.Pos).Shrink(0).
 		Background(ui.PageTheme().Card).Children(func() {
 		if w.folder.tree != nil {
 			w.projectFiles()
@@ -52,9 +52,13 @@ func (w *Workbench) projectView() {
 }
 
 func (w *Workbench) editorView() {
+	if w.groups != nil {
+		w.splitView()
+		return
+	}
 	ui.Key("editor")
 	id := ui.ID()
-	ui.Column().Grow(1).HitWith(id, "Editor area", gfx.HitOptions{Role: gfx.RoleGroup, SkipFocus: true}).Children(func() {
+	ui.Column().Grow(1).Basis(0).MinWidth(0).HitWith(id, "Editor area", gfx.HitOptions{Role: gfx.RoleGroup, SkipFocus: true}).Children(func() {
 		w.tabBar()
 		focus := w.focusNext == editorPane
 		if focus {
@@ -72,6 +76,10 @@ func (w *Workbench) toolsView() {
 			ui.Tabs(&w.active, tools, func(t tool) string { return t.label }).Fit().Line().FontSize(12)
 		})
 		line()
+		if w.active.id == "terminal" {
+			w.terminalView()
+			return
+		}
 		if w.active.id == "debug" && w.bpView.visible {
 			w.breakpointsView()
 			return
@@ -84,6 +92,17 @@ func (w *Workbench) toolsView() {
 			if w.active.id == "problems" {
 				w.problemsView()
 				return
+			}
+			if w.active.id == "services" && w.folder.current != nil {
+				ui.Row().Gap(8).Children(func() {
+					if ui.Button("Go Settings").Small().Clicked() {
+						ui.After(func() { w.openSettings(); w.prefs.dialog.query = "go tools" })
+					}
+					if ui.Button("Detect & restart").Small().Disabled(!w.folder.current.Trusted() || w.debug.cancel != nil).Clicked() {
+						ui.After(w.detectTools)
+					}
+					ui.Text(w.discovery.notice).FontSize(12)
+				})
 			}
 			if w.active.id == "services" && w.language.service != nil {
 				status := w.language.service.Status()
@@ -156,7 +175,9 @@ func (w *Workbench) statusBar() {
 			ui.Text(label).FontSize(11).Muted()
 		}
 		ui.Text(status).Grow(1).FontSize(11).Muted().Ellipsis().EllipsisTooltip(true)
-		if err := w.bpDisk.err(); err != nil {
+		if w.drafts != nil && w.drafts.warning != "" {
+			ui.Text("Draft warning: " + w.drafts.warning).FontSize(11).Ellipsis().EllipsisTooltip(true)
+		} else if err := w.bpDisk.err(); err != nil {
 			if ui.Button("Breakpoint warning").XSmall().Ghost().Tooltip(err.Error()).Clicked() {
 				w.active, w.layout.ToolsHidden, w.bpView.visible = toolWithID("debug"), false, true
 			}

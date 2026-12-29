@@ -1,6 +1,6 @@
 # Motty Studio · Go 日常开发版实施细则
 
-2026-12-29 · Windows 11 x64 首发 · **[ST-015](motty-studio-development.zh-CN.md#st-015)、[ST-016](motty-studio-development.zh-CN.md#st-016)、[ST-017](motty-studio-development.zh-CN.md#st-017)、[ST-018](motty-studio-development.zh-CN.md#st-018)、[ST-019](motty-studio-development.zh-CN.md#st-019)、[ST-020](motty-studio-development.zh-CN.md#st-020) 已实现并通过无头测试，原生选择器及系统主题切换待复验；ST-021～039 待开发**
+2026-12-29 · Windows 11 x64 首发 · **[ST-015](motty-studio-development.zh-CN.md#st-015)、[ST-016](motty-studio-development.zh-CN.md#st-016)、[ST-017](motty-studio-development.zh-CN.md#st-017)、[ST-018](motty-studio-development.zh-CN.md#st-018)、[ST-019](motty-studio-development.zh-CN.md#st-019)、[ST-020](motty-studio-development.zh-CN.md#st-020) 已实现并通过无头测试，原生选择器及系统主题切换待复验；[ST-021～027](motty-studio-development.zh-CN.md#st-021) 已接入工作台，原生桌面与故障注入尚未全部验收；下一项 ST-028，ST-029～039 待开发**
 
 [总方案与 12 项需求](motty-studio-development-plan.zh-CN.md#go-daily) · [现有功能及启动参数](motty-studio-development.zh-CN.md) · [M0 证据与限制](motty-studio-st-014-review.zh-CN.md)
 

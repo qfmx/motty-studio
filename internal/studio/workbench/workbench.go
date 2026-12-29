@@ -5,7 +5,9 @@ import (
 	"github.com/vivaui/viva/ui"
 	"motty/internal/studio/document"
 	"motty/internal/studio/editor"
+	"motty/internal/studio/settings"
 	"motty/internal/studio/workspace"
+	"time"
 )
 
 const (
@@ -48,8 +50,20 @@ func toolWithID(id string) tool {
 	return tool{}
 }
 
-// Workbench lives on the window thread and hosts one active local document.
+// Workbench owns the document registry and the focused editor on the window thread.
 type Workbench struct {
+	explicit    settings.Values
+	discovery   toolDiscovery
+	consoles    terminals
+	finder      findBar
+	search      searchState
+	monitoring  bool
+	cleanExit   bool
+	sessionFile *settings.File[sessionLayout]
+	drafts      *draftStore
+	groups      *editorGroups
+	watch       diskWatch
+	fileOp      operationDialog
 	layout      Layout
 	project     ui.SplitterState
 	main        ui.SplitterState
@@ -88,6 +102,7 @@ func New(layout Layout, wake func()) *Workbench {
 
 // DismissCompletion is also used when the native window loses the keyboard.
 func (w *Workbench) DismissCompletion() gfx.EventResult {
+	w.watch.due = time.Time{}
 	w.language.definition.stop()
 	return gfx.EventResult{Repaint: w.doc.DismissCompletion()}
 }
@@ -102,10 +117,17 @@ func (w *Workbench) Layout() Layout {
 }
 
 func (w *Workbench) View() {
+	w.snapshotDrafts(time.Now())
+	if w.monitoring {
+		w.watchDisk()
+	}
 	w.shortcuts()
-	w.debugShortcuts()
+	if !w.terminalFocused() {
+		w.debugShortcuts()
+	}
 	ui.Column().Fill().Children(func() {
 		w.toolbar()
+		w.findView()
 		ui.Key("workspace")
 		ui.Column().Grow(1).Children(func() {
 			ui.Key("upper")
@@ -130,6 +152,9 @@ func (w *Workbench) View() {
 		})
 		w.statusBar()
 	})
+	w.operationView()
+	w.searchView()
+	w.recoveryView()
 	w.documentDialogs()
 	w.folderDialogs()
 	w.preferenceDialogs()

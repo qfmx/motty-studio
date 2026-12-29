@@ -53,6 +53,10 @@ func (w *Workbench) Wake() {
 	w.wakeFolder()
 	w.wakeTree()
 	w.wakeOpen()
+	w.wakeWatch()
+	w.wakeSearch()
+	w.wakeConsoles()
+	w.wakeDiscovery()
 	select {
 	case result := <-w.files.done:
 		w.files.busy = false
@@ -93,8 +97,9 @@ func (w *Workbench) chooseOpen() {
 
 func (w *Workbench) compareDisk(e *openDocument) {
 	path, local := e.doc.Path(), e.doc.Text()
+	read := w.diskReader(path)
 	w.runFile("Comparing", func() fileResult {
-		disk, err := document.Open(path)
+		disk, err := read()
 		if err != nil {
 			return fileResult{err: err}
 		}

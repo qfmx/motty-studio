@@ -26,6 +26,8 @@ type documentTable struct {
 }
 
 type openDocument struct {
+	recovered      string
+	diskNotice     string
 	analysis       documentAnalysis
 	docID          int
 	displaySet     bool
@@ -59,6 +61,8 @@ func (t *documentTable) add(view *editor.Editor) *openDocument {
 
 func (w *Workbench) resetDocuments(view *editor.Editor) {
 	w.cancelOpen()
+	w.mergeGroups()
+	w.files.conflicts = nil
 	w.generation++
 	w.entries = nil
 	w.openDocument = w.add(view)
@@ -83,6 +87,7 @@ func (w *Workbench) selectDocument(e *openDocument) {
 
 func (w *Workbench) activate(e *openDocument) {
 	w.focusNext = editorPane
+	w.groupSelection(e)
 	if e == w.openDocument {
 		return
 	}
