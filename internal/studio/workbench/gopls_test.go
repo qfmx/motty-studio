@@ -122,17 +122,12 @@ func TestGoplsWorkspace(t *testing.T) {
 		t.Fatalf("definition did not focus the unsaved declaration: %+v", state)
 	}
 	selectWord("Target{}", len("Tar"), 0)
+	sourceDoc := w.doc
 	key(gfx.KeyF12, 0)
-	waitLanguage(t, d, "cross-file definition confirmation", func() bool { return w.files.confirm }, service)
-	click(t, d, "Cancel")
-	if w.doc.Path() != file || !w.doc.Dirty() {
-		t.Fatal("canceling a definition jump lost unsaved changes")
-	}
-	shortcut(t, d, '2')
-	key(gfx.KeyF12, 0)
-	waitLanguage(t, d, "cross-file definition confirmation", func() bool { return w.files.confirm }, service)
-	click(t, d, "Save and Continue")
 	waitLanguage(t, d, "cross-file definition opened target", func() bool { return w.doc.Path() == other && !w.files.busy }, service)
+	if sourceDoc.Path() != file || !sourceDoc.Dirty() {
+		t.Fatal("cross-file definition lost unsaved changes")
+	}
 	if state := d.Snapshot().Editor; state == nil || state.Selection[1] != len("package lib\ntype ") {
 		t.Fatalf("cross-file definition selected the wrong location: %+v", state)
 	}

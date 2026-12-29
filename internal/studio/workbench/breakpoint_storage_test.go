@@ -292,6 +292,7 @@ func TestDelveBreakpointPersistenceRestart(t *testing.T) {
 	w.LoadPreferences(profile)
 	main := w.doc.Path()
 	other := filepath.Join(cfg.Dir, "sum.go")
+	w.closeDocuments(false)
 	writeFile(t, main, "package main\nfunc main(){\n answer:=sum(2,3)\n println(answer)\n}\n")
 	writeFile(t, other, "package main\nfunc sum(a,b int)int{\n result:=a+b\n return result\n}\n")
 	openPointFile(t, w, d, other)

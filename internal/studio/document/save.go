@@ -29,22 +29,31 @@ func (v Version) Save(data []byte) (Version, error) {
 	})
 }
 
+// Destination resolves the parent of a not-yet-created file. Call on a
+// worker before reserving the name, and again at exclusive publication.
+func Destination(path string) (string, error) {
+	if path == "" {
+		return "", errors.New("empty Save As path")
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	dir, err := resolveDirectory(filepath.Dir(absolute))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, filepath.Base(absolute)), nil
+}
+
 // SaveAs creates a new named document and never replaces an existing file, even
 // if it appears after the native picker closed. Publish via an exclusive link
 // to the completed file, not by opening the final destination for writing.
 func SaveAs(path string, data []byte) (Version, error) {
-	if path == "" {
-		return Version{}, errors.New("empty Save As path")
-	}
-	absolute, err := filepath.Abs(path)
+	path, err := Destination(path)
 	if err != nil {
 		return Version{}, err
 	}
-	dir, err := filepath.EvalSymlinks(filepath.Dir(absolute))
-	if err != nil {
-		return Version{}, err
-	}
-	path = filepath.Join(dir, filepath.Base(absolute))
 	if _, err := os.Lstat(path); err == nil {
 		return Version{}, ErrExists
 	} else if !errors.Is(err, os.ErrNotExist) {

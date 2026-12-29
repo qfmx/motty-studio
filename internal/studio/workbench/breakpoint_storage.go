@@ -106,12 +106,14 @@ func (s breakpointScope) contains(rel string) bool {
 func (s *BreakpointStore) snapshot(scope breakpointScope) breakpointProfile {
 	v := breakpointProfile{Version: 1, Points: []storedBreakpoint{}, Fingerprints: make(map[string]string)}
 	files := s.files
-	if s.saved != nil && s.saved.path != "" {
+	if len(s.saved) > 0 {
 		files = maps.Clone(files)
 		if files == nil {
 			files = make(map[string]breakpointFile)
 		}
-		files[sourceKey(s.saved.path)] = *s.saved
+		for key, saved := range s.saved {
+			files[key] = *saved
+		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(files)) {
 		f := files[key]

@@ -23,46 +23,52 @@ func (w *Workbench) fileButtons() {
 }
 
 func (w *Workbench) documentDialogs() {
-	if ui.Modal(&w.files.confirm, w.files.prompt, ui.ModalSpec{
-		Description: "Your edits to " + w.doc.Name() + " are not saved.",
-	}, nil, func() {
-		if ui.Button("Cancel").Outline().Clicked() {
-			w.files.confirm = false
+	if b := w.files.batch; w.files.confirm && b != nil {
+		e := b.items[b.asked].entry
+		decided := false
+		ui.Modal(&w.files.confirm, w.files.prompt, ui.ModalSpec{Description: "Your edits to " + e.label() + " are not saved."}, nil, func() {
+			if ui.Button("Cancel").Outline().Clicked() {
+				w.files.confirm = false
+			}
+			discard := ui.Button("Discard").Danger().Clicked()
+			save := ui.Button("Save and Continue").Clicked()
+			if discard || save {
+				decided = true
+				w.files.confirm = false
+				ui.After(func() { w.decide(save) })
+			}
+		})
+		if !w.files.confirm && !decided {
+			w.abortBatch("Canceled")
 		}
-		if ui.Button("Discard").Danger().Clicked() {
-			w.files.confirm = false
-			ui.After(w.files.pending)
-		}
-		if ui.Button("Save and Continue").Clicked() {
-			w.files.confirm = false
-			next := w.files.pending
-			ui.After(func() { w.save(false, next) })
-		}
-	}) || !w.files.confirm {
-		w.files.pending = nil
 	}
-
-	ui.Modal(&w.files.conflict, "File changed on disk", ui.ModalSpec{
-		Width: 610, Description: "Studio did not overwrite the file. Keep editing, compare both versions, reload the disk copy, or save to a new file.",
-	}, nil, func() {
-		if ui.Button("Keep Editing").Outline().Clicked() {
-			w.files.conflict = false
+	if len(w.files.conflicts) > 0 && !w.files.busy && !w.files.comparing && w.files.batch == nil {
+		e := w.files.conflicts[0]
+		w.files.conflict = true
+		ui.Modal(&w.files.conflict, "File changed on disk", ui.ModalSpec{
+			Width: 610, Description: "Studio did not overwrite " + e.label() + ". Keep editing, compare both versions, reload the disk copy, or save to a new file.",
+		}, nil, func() {
+			if ui.Button("Keep Editing").Outline().Clicked() {
+				w.files.conflict = false
+			}
+			if ui.Button("Compare").Outline().Clicked() {
+				w.files.conflict = false
+				ui.After(func() { w.compareDisk(e) })
+			}
+			if ui.Button("Reload").Danger().Clicked() {
+				w.files.conflict = false
+				ui.After(func() { w.reload(e) })
+			}
+			if ui.Button("Save Copy").Clicked() {
+				w.files.conflict = false
+				ui.After(func() { w.save(e, true) })
+			}
+		})
+		if !w.files.conflict {
+			w.files.conflicts[0] = nil
+			w.files.conflicts = w.files.conflicts[1:]
 		}
-		if ui.Button("Compare").Outline().Clicked() {
-			w.files.conflict = false
-			ui.After(w.compareDisk)
-		}
-		if ui.Button("Reload").Danger().Clicked() {
-			w.files.conflict = false
-			ui.After(func() {
-				w.replaceEditor("Reload from disk?", func() { w.openPath(w.doc.Path()) })
-			})
-		}
-		if ui.Button("Save Copy").Clicked() {
-			w.files.conflict = false
-			ui.After(func() { w.save(true, nil) })
-		}
-	})
+	}
 
 	if w.files.comparing && w.files.diff != nil {
 		ui.Modal(&w.files.comparing, "Disk vs. unsaved text", ui.ModalSpec{

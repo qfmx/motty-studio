@@ -62,6 +62,7 @@ func breakAt(t *testing.T, w *Workbench, d *app.Driver, statement string) {
 func TestDelveVariableTree(t *testing.T) {
 	w, d := openDelveFixture(t, testedDelve(t))
 	file := w.doc.Path()
+	w.closeDocuments(false)
 	writeFile(t, file, `package main
 import "fmt"
 type box struct { Values []int }

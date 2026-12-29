@@ -111,6 +111,9 @@ func (w *Workbench) shortcuts() {
 }
 
 func (w *Workbench) commandEnabled(id string) bool {
+	if w.files.batch != nil || w.files.conflict || w.files.comparing {
+		return false
+	}
 	switch id {
 	case "closeProject":
 		return !w.files.busy && w.folder.current != nil
@@ -144,7 +147,11 @@ func (w *Workbench) command(id string) {
 	case "open":
 		ui.After(w.chooseOpen)
 	case "save", "saveAs":
-		ui.After(func() { w.save(id == "saveAs", nil) })
+		ui.After(func() { w.save(w.openDocument, id == "saveAs") })
+	case "saveAll":
+		ui.After(w.saveAll)
+	case "closeFile", "closeAll":
+		ui.After(func() { w.closeDocuments(id == "closeAll") })
 	case "openFolder":
 		ui.After(w.chooseFolder)
 	case "closeProject":

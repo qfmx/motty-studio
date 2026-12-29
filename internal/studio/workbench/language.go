@@ -154,7 +154,7 @@ func (w *Workbench) requestCompletion(request editor.CompletionRequest) bool {
 func (w *Workbench) requestDefinition(cursor editor.CursorSnapshot) {
 	service := w.language.service
 	doc := w.documentID(cursor.Source)
-	if w.files.busy || len(cursor.Source.Value) > document.MaxAnalysisBytes || !service.ContainsPath(doc.Path) {
+	if w.files.busy || w.files.batch != nil || len(cursor.Source.Value) > document.MaxAnalysisBytes || !service.ContainsPath(doc.Path) {
 		return
 	}
 	// A definition can require loading a second module before the first jump.
@@ -228,7 +228,7 @@ func (w *Workbench) wakeLanguage() {
 }
 
 func (w *Workbench) applyDefinition(reply definitionReply) {
-	if w.files.busy || w.files.confirm || w.files.conflict || w.files.comparing || !w.doc.MatchesCursor(reply.cursor) {
+	if w.files.busy || w.files.batch != nil || w.files.conflict || w.files.comparing || !w.doc.MatchesCursor(reply.cursor) {
 		return
 	}
 	if reply.err != nil {
@@ -255,30 +255,28 @@ func (w *Workbench) applyDefinition(reply definitionReply) {
 			}
 			continue
 		}
-		w.replaceEditor("Open Go definition?", func() {
-			w.runFile("Opening definition", func() fileResult {
-				// Check both the resolved target and the opened version before publishing.
-				path, err := filepath.EvalSymlinks(target.Path)
-				if err != nil || !service.CanOpenDefinition(path) {
-					return fileResult{err: errors.New("definition target is not in the trusted workspace")}
-				}
-				opened, err := document.Open(path)
-				if err != nil {
-					return fileResult{err: err}
-				}
-				if !service.CanOpenDefinition(opened.Version.Path()) {
-					return fileResult{err: errors.New("definition target is not in the trusted workspace")}
-				}
-				value := opened.Value
-				if opened.Format.BOM {
-					value = "\ufeff" + value // server used the unopened file's disk contents
-				}
-				offset, err := lsp.OffsetAt(value, target.Position, encoding)
-				if opened.Format.BOM && offset != 0 {
-					offset -= len("\ufeff")
-				}
-				return fileResult{opened: &opened, offset: offset, err: err}
-			})
+		w.runFile("Opening definition", func() fileResult {
+			// Check both the resolved target and the opened version before publishing.
+			path, err := filepath.EvalSymlinks(target.Path)
+			if err != nil || !service.CanOpenDefinition(path) {
+				return fileResult{err: errors.New("definition target is not in the trusted workspace")}
+			}
+			opened, err := document.Open(path)
+			if err != nil {
+				return fileResult{err: err}
+			}
+			if !service.CanOpenDefinition(opened.Version.Path()) {
+				return fileResult{err: errors.New("definition target is not in the trusted workspace")}
+			}
+			value := opened.Value
+			if opened.Format.BOM {
+				value = "\ufeff" + value // server used the unopened file's disk contents
+			}
+			offset, err := lsp.OffsetAt(value, target.Position, encoding)
+			if opened.Format.BOM && offset != 0 {
+				offset -= len("\ufeff")
+			}
+			return fileResult{opened: &opened, offset: offset, err: err}
 		})
 		return
 	}

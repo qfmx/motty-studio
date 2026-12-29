@@ -71,6 +71,39 @@ func (s Stamp) Check(path string) error {
 	return nil
 }
 
+// Identity is resolved on a worker. Stat the open handle: on Windows a
+// path-only FileInfo may lazily query a different file after replacement.
+type Identity struct {
+	Path string
+	info os.FileInfo
+}
+
+func Identify(path string) (Identity, error) {
+	path, err := canonicalPath(path)
+	if err != nil {
+		return Identity{}, err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return Identity{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Identity{}, errors.New("Studio can only edit regular files")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return Identity{}, err
+	}
+	defer f.Close()
+	info, err = f.Stat()
+	return Identity{path, info}, err
+}
+
+func (v Version) Identity() Identity { return Identity{v.path, v.info} }
+func (id Identity) Same(other Identity) bool {
+	return id.Path != "" && (id.Path == other.Path || id.info != nil && other.info != nil && os.SameFile(id.info, other.info))
+}
+
 func (v Version) Path() string { return v.path }
 
 type Opened struct {
@@ -101,7 +134,11 @@ func canonicalPath(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.EvalSymlinks(absolute)
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return "", err
+	}
+	return Destination(resolved)
 }
 
 func readVersion(path string) (Version, error) {
@@ -145,7 +182,7 @@ func readLocalVersion(path string, lstat func(string) (os.FileInfo, error), open
 	if !sameVersion(before, after) || int64(len(data)) != before.Size() {
 		return Version{}, ErrConflict
 	}
-	return newVersion(path, after, data), nil
+	return newVersion(path, before, data), nil
 }
 
 // The decoder allocates a label per line and the editor lays out whole

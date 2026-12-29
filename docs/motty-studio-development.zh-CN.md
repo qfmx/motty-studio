@@ -63,14 +63,14 @@ go test -tags dev ./cmd/studio ./internal/studio/...
 
 ## ST-005 打开和保存文档
 
-Studio 一次编辑一个本地文档。用工具栏 **New / Open / Save / Save As**，或使用 `Ctrl+N`、`Ctrl+O`、`Ctrl+S`、`Ctrl+Shift+S`（macOS 用 `Cmd` 代替 `Ctrl`）。也可以从仓库根目录直接打开指定文件：
+Studio 一次显示一个编辑区，可在[打开的文档列表](#st-017)中切换。用工具栏 **New / Open / Save / Save As**，或使用 `Ctrl+N`、`Ctrl+O`、`Ctrl+S`、`Ctrl+Shift+S`（macOS 用 `Cmd` 代替 `Ctrl`）。也可以从仓库根目录直接打开指定文件：
 
 ```powershell
 go run -tags dev ./cmd/studio "C:\path with spaces\main.go"
 ```
 
 - 支持最大 12 MiB 的 UTF-8 普通文本文件。超过 4 MiB 的文件最多 20 万行、单行最多 1 MiB，打开和保存使用相同的磁盘字节限制。Go 缓冲区的 UTF-8 / LF 正文超过 4 MiB 时显示 **Large file · syntax and LSP paused**，暂停向语言服务同步该文档，缩小后重新同步；本地词法着色和语法检查仍以 128 KiB 为限。保存保留 BOM 和已有行的 LF、CRLF 或 CR，包括混合换行；新行用原文件中最常见的换行（并列优先 LF，再 CRLF、CR）。新建和暂存文档默认无 BOM、使用 LF。不支持的编码、二进制文件或超限文件会报错，不会替换当前编辑器内容。
-- 文件名后的 `*` 表示有未保存修改。打开其他文件、新建、重新加载或退出时，可以保存后继续、放弃修改或取消。**Save As** 只创建新目标，不覆盖已有文件，即使另一进程在位置选定后创建了它。
+- 文件名后的 `*` 表示有未保存修改。新建和打开其他文件会保留当前草稿。关闭、重新加载或退出时，可以保存后继续、放弃修改或取消。**Save As** 只创建新目标，不覆盖已有文件，即使另一进程在位置选定后创建了它。
 - 保存已有文件前会校验磁盘文件的身份、元数据和字节，并在提交同目录暂存文件前再次核对。检测到文件变化、被移走或被替换时，保存会被拦截，并提供 **Keep Editing / Compare / Reload / Save Copy**。比较是只读观察，最多比较合计 512 KiB 的文本。文件系统的校验和重命名是两个操作，不提供与其他写入者之间的原子 compare-and-swap；当前也不主动监听文件变化。
 
 **验收记录**：在 Windows 11 原生 Studio 用命令行打开临时 Go 文件，通过界面编辑、保存并重启回读；磁盘字节验证了 UTF-8 BOM 和混合换行。另一次实测在保存前从外部修改文件，原生窗口显示冲突和两侧只读对比，磁盘内容未被覆盖；确认放弃内存编辑后成功重新加载了磁盘版本。原生选择器从界面打开后未完成端到端文件选择；Open 和 Save As 的后续流程、保存副本和未保存退出确认由 Viva 无头交互测试覆盖。截图保留在本机临时目录 `%TEMP%\motty-st005.PEbGtx`。
@@ -129,11 +129,11 @@ go run -tags dev ./cmd/studio -gopls "$gopls" -lsp-root "$root" "$source"
 ```
 
 - **语义补全**：`Ctrl+Space` 或 `Alt+/`。gopls 使用当前缓冲区，不要求先保存。同一候选带来的源码替换和附加文本编辑（例如导包）可一次撤销；暂不执行候选中的命令或 snippet。服务不可用时仍可使用本地词法补全。
-- **跳转定义**：把光标放在标识符内按 `F12`。支持未保存缓冲区中的定义和可信工作区内的跨包跳转。Studio 目前只保留一个打开的编辑器，离开未保存的文件时沿用 **保存并继续 / 放弃 / 取消** 提示。默认不打开工作区外的标准库或依赖路径；ST-014 可用 `-lsp-source` 额外授权依赖源码目录的定义跳转。
+- **跳转定义**：把光标放在标识符内按 `F12`。支持未保存缓冲区中的定义和可信工作区内的跨包跳转。跨文件跳转保留原文档及其未保存修改。默认不打开工作区外的标准库或依赖路径；ST-014 可用 `-lsp-source` 额外授权依赖源码目录的定义跳转。
 - **实时诊断**：gopls 推送的诊断出现在编辑器标记和 **Problems** 列表中；点击问题可定位。变更后旧标记失效，服务器返回新批次（包括空列表）时更新。手动 **Check Go syntax** 的结果和 gopls 批次分开管理。
 - 启动方式只用于可信工作区。`-gopls` 不自动下载依赖或 Go 工具链；缺失的依赖需事先准备。工具进程不在沙箱中。未指定 gopls 时，原有本地补全、语法检查和通用 `-lsp-command` 联调方式仍可用。
 
-**验收记录**：真实 gopls 子进程与 Viva 无头工作台联测了无外部依赖的小型 Go 模块。未保存的选择器可补全；修复未定义名称后收到空诊断批次；`F12` 可定位只在未保存缓冲区中出现的声明，也可跨包跳转并正确处理保存或取消。假服务还验证了失焦取消后迟到的候选不会重开浮窗。未在真实 Windows 桌面用拼音候选窗复测。
+**验收记录**：真实 gopls 子进程与 Viva 无头工作台联测了无外部依赖的小型 Go 模块。未保存的选择器可补全；修复未定义名称后收到空诊断批次；`F12` 可定位只在未保存缓冲区中出现的声明，也可跨包跳转并保留来源草稿。假服务还验证了失焦取消后迟到的候选不会重开浮窗。未在真实 Windows 桌面用拼音候选窗复测。
 
 ```powershell
 $env:STUDIO_TEST_GOPLS = (Get-Command gopls -CommandType Application).Source
@@ -264,4 +264,22 @@ go test -tags dev ./internal/studio/workspace ./internal/studio/workbench -run '
 ```powershell
 go test -tags dev ./internal/studio/settings -count=1
 go test -tags dev ./internal/studio/editor ./internal/studio/workbench -run '^Test(EditorPreferences|ST016)' -count=1 -timeout 90s -v
+```
+
+<a id="st-017"></a>
+
+## ST-017 文档表与保存队列
+
+- **打开和切换**：`Ctrl+O` 打开文件，`Ctrl+N` 创建独立草稿。在左侧 **Project → Open Documents** 中切换；若面板隐藏，按 `Ctrl+B`。同名文件显示所在目录，悬停可看完整路径，未命名草稿按编号区分。无需先打开项目。再次打开同一文件会回到原有编辑位置，不会用磁盘内容替换草稿。要重新从磁盘读取，可先关闭再打开。
+- **编辑**：各文档保留选区、滚动、折叠和撤销记录。Viva 的文本控件同时管理当前选区和撤销历史，Studio 在切换时暂存视图选区，重新激活时恢复方向和光标。一个文档只有一份正文和撤销历史。输入法预编辑期间请先提交或取消，再切换和保存。
+- **保存**：`Ctrl+S` 保存当前文档，**File → Save All** 逐份提交已修改的文档。未命名草稿需要选取新路径。保存期间可继续编辑或切换；同一文档的后续保存合并到最新请求，不同文档可并行写入。`Saving` 表示正在保存，`*` 表示仍有未保存内容。保存失败时悬停查看原因。`Ctrl+Shift+S` 另存到不存在的新文件，成功后才切换路径。
+- **关闭**：`Ctrl+W` 关闭当前文档，**File → Close All** 关闭全部并保留空白编辑区。关闭、切换项目和退出都先等待在途写入，再逐项询问。**Discard** 只记录选择，全部保存成功、确认期间没有新编辑后才关闭。取消选择路径或发生冲突时，已保存的文件仍为已保存，其余草稿继续保留。冲突框显示发生冲突的文件路径，即使已切换到另一文档，比较、重载和另存副本也针对该路径。处理完冲突后重新发起关闭。
+
+**范围**：本轮只显示一个编辑区。语言服务仍只分析当前文件，不能跨文件使用其他草稿中的未保存声明。目录树、标签、多文档语言同步、文件监听和双栏分别见 ST-018、019、020、021、023。退出后不会自动恢复草稿。
+
+**验收**：[文档与视图测试](../internal/studio/editor/document_test.go)验证两视图共享一份历史、重建视图和取消组合输入。[Viva 无头工作台测试](../internal/studio/workbench/documents_test.go)验证同名文件、路径别名、乱序读取、暂停第 8 版写入后编辑到第 9 版、切换与撤销、保存失败、取消另存及部分冲突重试；[Windows 联接测试](../internal/studio/workbench/documents_windows_test.go)覆盖目录联接和已经删除但仍在编辑的目标。未做原生桌面人工复验。
+
+```powershell
+go test -tags dev ./internal/studio/editor ./internal/studio/workbench -run '^TestST017' -count=1 -v
+go test -tags dev ./internal/studio/document -count=1
 ```

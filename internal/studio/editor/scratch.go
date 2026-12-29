@@ -83,7 +83,7 @@ func (s *Editor) View(focus, busy bool) {
 }
 
 func (s *Editor) key(event gfx.KeyEvent) gfx.EventResult {
-	if event.Release || s.snapshot.ReadOnly {
+	if event.Release || s.active != s || s.snapshot.ReadOnly {
 		return gfx.EventResult{}
 	}
 	if _, composing := s.buffer.Composition(); composing {

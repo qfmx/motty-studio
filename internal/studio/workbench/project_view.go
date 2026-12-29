@@ -1,6 +1,10 @@
 package workbench
 
-import "github.com/vivaui/viva/ui"
+import (
+	"path/filepath"
+
+	"github.com/vivaui/viva/ui"
+)
 
 func (w *Workbench) fileMenu() {
 	button := ui.Button("File").Small().Outline().Disabled(w.files.busy)
@@ -26,10 +30,50 @@ func (w *Workbench) fileMenu() {
 		item("open", "Open File…")
 		item("save", "Save File")
 		item("saveAs", "Save File As…")
+		item("saveAll", "Save All")
+		item("closeFile", "Close File")
+		item("closeAll", "Close All")
 		items.Separator()
 		item("settings", "Settings…")
 		item("commands", "Search Commands…")
 	})
+}
+
+func (w *Workbench) documentList() {
+	line()
+	ui.Text("Open Documents").FontSize(12).Bold()
+	if w.language.service != nil {
+		ui.Text("LSP: active file only").FontSize(11).Muted()
+	}
+	for _, e := range w.entries {
+		ui.KeyInt(e.docID)
+		name := e.doc.Name()
+		if e.doc.Path() == "" {
+			name = e.label()
+		} else {
+			name += " · " + filepath.Base(filepath.Dir(e.doc.Path()))
+		}
+		if e.doc.Dirty() {
+			name = "* " + name
+		}
+		if e.writes.done != nil {
+			name = "Saving · " + name
+		}
+		tip := e.label()
+		if e.writes.failure != nil {
+			name = "Save failed · " + name
+			tip += " — " + e.writes.failure.Error()
+		}
+		button := ui.Button(name).Small().FillWidth().Tooltip(tip).Disabled(w.files.busy || w.files.batch != nil)
+		if e == w.openDocument {
+			button.Outline()
+		} else {
+			button.Ghost()
+		}
+		if button.Clicked() {
+			ui.After(func() { w.selectDocument(e) })
+		}
+	}
 }
 
 func (w *Workbench) folderPanel() {
@@ -41,6 +85,7 @@ func (w *Workbench) folderPanel() {
 		if ui.Button("Open Folder").Small().FillWidth().Disabled(busy).Clicked() {
 			w.command("openFolder")
 		}
+		w.documentList()
 		if len(w.prefs.history.Projects) > 0 {
 			if ui.Button("Manage Recent").Small().Outline().FillWidth().Disabled(busy).Clicked() {
 				w.command("recent")
@@ -69,6 +114,7 @@ func (w *Workbench) folderPanel() {
 	if ui.Button("Close Project").Small().Ghost().FillWidth().Disabled(busy).Clicked() {
 		w.command("closeProject")
 	}
+	w.documentList()
 }
 
 func (w *Workbench) folderDialogs() {

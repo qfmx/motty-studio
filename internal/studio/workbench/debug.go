@@ -45,8 +45,16 @@ func (w *Workbench) ConfigureDelve(config delve.Config) {
 
 func (w *Workbench) canDebug() bool {
 	d := &w.debug
-	return d.config != nil && d.cancel == nil && !w.files.busy && !w.files.confirm && !w.files.conflict && !w.files.comparing &&
-		d.config.CanDebug(w.doc.Path()) && !w.doc.Dirty()
+	if d.config == nil || d.cancel != nil || w.files.busy || w.files.batch != nil || w.files.conflict || w.files.comparing || !d.config.CanDebug(w.doc.Path()) {
+		return false
+	}
+	// Never send line numbers from a background draft to a disk build.
+	for _, e := range w.entries {
+		if d.config.CanDebug(e.doc.Path()) && (e.doc.Dirty() || e.writes.done != nil) {
+			return false
+		}
+	}
+	return true
 }
 
 func (w *Workbench) startDebug() { w.launchDebug(nil) }

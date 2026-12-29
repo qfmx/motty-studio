@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"bytes"
 	"path/filepath"
 	"strings"
 
@@ -13,10 +14,25 @@ import (
 	"motty/internal/studio/document"
 )
 
-// Editor owns a text buffer and its presentation. Replacing a document
-// constructs a new Editor, so undo and native composition do not cross files.
+// Document owns Viva's only text and undo store. Views borrow the live
+// selection one at a time; detaching the last view does not drop the history.
+type Document struct {
+	buffer            *text.Editor
+	version           document.Version
+	format            document.Format
+	name              string
+	active            *Editor
+	revision, journal uint64
+	preedit           bool
+	before            string
+	late              *document.Draft
+	checked           uint64
+}
+
 type Editor struct {
-	buffer                *text.Editor
+	*Document
+	selection             text.Range
+	languageName          string
 	canvas                codeeditor.Canvas
 	code                  components.CodeEditor
 	snapshot              components.CodeEditorSnapshot
@@ -38,11 +54,8 @@ type Editor struct {
 	OnCompletionDismissed func()
 	CompletionValid       func() bool // optional provider generation check before applying an item
 
-	lexer   goHighlighter
-	colors  syntaxColors
-	version document.Version
-	format  document.Format
-	name    string
+	lexer  goHighlighter
+	colors syntaxColors
 }
 
 func NewScratch() *Editor {
@@ -61,7 +74,13 @@ func newEditor(name string, opened document.Opened) *Editor {
 	buffer.TrackLFLabels(opened.Endings, opened.Format.DefaultEnding, keepReplacedEndings)
 	buffer.EnableTentativeComposition()
 	buffer.SetSavePoint()
-	s := &Editor{buffer: buffer, version: opened.Version, format: opened.Format, name: name}
+	d := &Document{buffer: buffer, version: opened.Version, format: opened.Format, name: name}
+	buffer.TrackEdits()
+	return d.NewView()
+}
+
+func (d *Document) NewView() *Editor {
+	s := &Editor{Document: d}
 	s.input = window.TextInput{NavigationKeys: true, OnEvent: s.onText}
 	s.canvas = codeeditor.Canvas{
 		Role: gfx.RoleTextField, Draw: s.drawSource, Key: s.key,
@@ -71,9 +90,46 @@ func newEditor(name string, opened document.Opened) *Editor {
 		LineNumbers: true, CurrentLine: true, MatchBrackets: true,
 		FontSize: 14, TabWidth: 4, ShowCaret: true, ShowIndentGuides: true,
 	}
-	s.debug.revision = buffer.TrackLineEdits()
-	s.configureLanguage()
+	s.debug.revision = d.buffer.TrackLineEdits()
+	if d.active == nil {
+		s.Activate()
+	}
 	return s
+}
+
+// Activate exchanges selection (including direction), not text. Native IME
+// must finish in its original view, never commit into the next one.
+func (s *Editor) Activate() bool {
+	if s.active == s {
+		return true
+	}
+	if s.active != nil && !s.active.Detach() {
+		return false
+	}
+	s.active = s
+	s.buffer.SetSelection(s.selection)
+	if s.languageName != s.name {
+		s.configureLanguage()
+	}
+	return true
+}
+
+func (s *Editor) Detach() bool {
+	if s.active != s {
+		return true
+	}
+	if s.Composing() {
+		return false
+	}
+	s.DismissCompletion()
+	s.sourceFocused = false
+	s.selection = s.buffer.Selection()
+	if s.buffer.Caret() == s.selection.Start {
+		s.selection.Start, s.selection.End = s.selection.End, s.selection.Start
+	}
+	s.buffer.BreakUndoGroup()
+	s.active = nil
+	return true
 }
 
 func keepReplacedEndings(change text.LFLabelReplacement) []byte {
@@ -86,6 +142,7 @@ func keepReplacedEndings(change text.LFLabelReplacement) []byte {
 }
 
 func (s *Editor) configureLanguage() {
+	s.languageName = s.name
 	s.folds.Reset()
 	s.snapshot.Language, s.snapshot.HighlightLine = "text", nil
 	options := text.CodeOptions{TabWidth: s.snapshot.TabWidth}
@@ -97,25 +154,66 @@ func (s *Editor) configureLanguage() {
 	s.buffer.SetCode(options)
 }
 
-func (s *Editor) DiskStamp() document.Stamp { return s.version.Stamp() }
-func (s *Editor) Path() string              { return s.version.Path() }
-func (s *Editor) Name() string              { return s.name }
-func (s *Editor) Text() string              { return s.buffer.CommittedString() }
+func (s *Document) DiskStamp() document.Stamp { return s.version.Stamp() }
+func (s *Document) Path() string              { return s.version.Path() }
+func (s *Document) Name() string              { return s.name }
+func (s *Document) Text() string              { return s.buffer.CommittedString() }
 
-func (s *Editor) Large() bool { return len(s.Text()) > document.MaxAnalysisBytes }
+func (s *Document) Large() bool { return len(s.Text()) > document.MaxAnalysisBytes }
 
-func (s *Editor) Composing() bool {
+func (s *Document) Composing() bool {
 	_, composing := s.buffer.Composition()
 	return composing
 }
 
-func (s *Editor) Dirty() bool {
-	return s.Composing() || !s.buffer.AtSavePoint()
+// Revision counts committed mutations. Viva also journals tentative IME
+// replacements and their rollback; neither is a source revision.
+func (s *Document) Revision() uint64 {
+	raw := s.buffer.TrackEdits()
+	if s.Composing() {
+		if !s.preedit {
+			s.before, s.preedit = s.Text(), true
+		}
+	} else if s.preedit {
+		if s.before != s.Text() {
+			s.revision++
+		}
+		s.before, s.preedit = "", false
+	} else {
+		s.revision += raw - s.journal
+	}
+	s.journal = raw
+	return s.revision
+}
+
+func (s *Document) Dirty() bool {
+	rev := s.Revision()
+	if s.Composing() {
+		return true
+	}
+	// Viva can mark only the current undo boundary. For an older completed
+	// write ignore its obsolete save point until undo reaches the saved bytes.
+	if s.late != nil {
+		if s.checked == rev {
+			return true
+		}
+		s.checked = rev
+		if s.Text() != s.late.Value {
+			return true
+		}
+		labels, ok := s.buffer.LFLabels(nil)
+		if !ok || !bytes.Equal(labels, s.late.Endings) {
+			return true
+		}
+		s.buffer.SetSavePoint()
+		s.late = nil
+	}
+	return !s.buffer.AtSavePoint()
 }
 
 // Snapshot freezes text, disk identity and line endings on the window thread.
 // The immutable result can be encoded and written by a worker.
-func (s *Editor) Snapshot() (document.Draft, bool) {
+func (s *Document) Snapshot() (document.Draft, bool) {
 	if _, composing := s.buffer.Composition(); composing {
 		return document.Draft{}, false
 	}
@@ -123,18 +221,36 @@ func (s *Editor) Snapshot() (document.Draft, bool) {
 	return document.Draft{Value: s.buffer.String(), Endings: endings, Format: s.format, Base: s.version}, ok
 }
 
-func (s *Editor) MarkSaved(version document.Version) {
+func (s *Document) Freeze() (document.Draft, uint64, bool) {
+	draft, ok := s.Snapshot()
+	if ok {
+		s.buffer.BreakUndoGroup()
+	}
+	return draft, s.Revision(), ok
+}
+
+func (s *Document) Base() document.Version { return s.version }
+
+func (s *Document) MarkSaved(version document.Version, draft document.Draft, revision uint64) {
 	s.version = version
 	name := filepath.Base(version.Path())
 	if s.name != name {
 		s.name = name
-		s.configureLanguage()
+		if s.active != nil {
+			s.active.configureLanguage()
+		}
 	}
-	s.buffer.SetSavePoint()
+	s.late = nil
+	if s.Revision() == revision && !s.Composing() {
+		s.buffer.SetSavePoint()
+		return
+	}
+	draft.Base = document.Version{}
+	s.late, s.checked = &draft, ^uint64(0)
 }
 
 func (s *Editor) textInput(window.TextInputContext) *window.TextInput {
-	if s.snapshot.ReadOnly {
+	if s.active != s || s.snapshot.ReadOnly {
 		return nil
 	}
 	s.input.EnterRouting = s.completion.rows > 0
@@ -145,7 +261,7 @@ func (s *Editor) textInput(window.TextInputContext) *window.TextInput {
 var normalNewlines = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
 func (s *Editor) onText(event window.TextEvent) (window.TextState, error) {
-	if !s.snapshot.ReadOnly {
+	if s.active == s && !s.snapshot.ReadOnly {
 		if event.Kind == window.TextInsert || event.Kind == window.TextPaste {
 			event.Text = normalNewlines.Replace(event.Text)
 		}
@@ -164,6 +280,7 @@ func (s *Editor) onText(event window.TextEvent) (window.TextState, error) {
 }
 
 func (s *Editor) sourceChanged() {
+	s.Revision()
 	if s.OnSourceChanged != nil {
 		s.OnSourceChanged()
 	}

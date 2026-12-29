@@ -22,8 +22,8 @@ type BreakpointStore struct {
 	files         map[string]breakpointFile
 	nextID, count int
 	revision      uint64
-	// While the active buffer is dirty, preserve its last saved projection.
-	saved *breakpointFile
+	// Preserve each dirty file’s disk projection independently.
+	saved map[string]*breakpointFile
 }
 
 type breakpointFile struct {
@@ -63,9 +63,10 @@ func (s *BreakpointStore) put(f breakpointFile) {
 }
 
 func (s *BreakpointStore) discard(path string) {
-	if s.saved != nil {
-		s.put(*s.saved)
-		s.saved = nil
+	key := sourceKey(path)
+	if saved := s.saved[key]; saved != nil {
+		s.put(*saved)
+		delete(s.saved, key)
 	}
 	if path == "" {
 		s.put(breakpointFile{})
@@ -81,44 +82,64 @@ func (w *Workbench) activateBreakpoints() {
 	w.projectBreakpoints()
 }
 
-func (w *Workbench) savedBreakpoints(old string) {
+func (w *Workbench) savedBreakpoints(e *openDocument, old string, frozen breakpointFile) {
 	s := &w.points
-	if old != "" && !sameFilePath(old, w.doc.Path()) {
+	path := e.doc.Path()
+	key := sourceKey(path)
+	if old != "" && !sameFilePath(old, path) {
 		s.discard(old)
-		w.activateBreakpoints()
+		if w.openDocument == e {
+			w.activateBreakpoints()
+		}
 		return
 	}
-	hadPoints := s.saved != nil && len(s.saved.points) > 0
-	s.saved = nil
-	f := s.files[sourceKey(old)]
+	live := s.files[sourceKey(old)]
 	if old == "" {
-		s.put(breakpointFile{})
+		if e == w.openDocument {
+			s.put(breakpointFile{})
+		} else {
+			live = e.untitledPoints
+		}
+		e.untitledPoints = breakpointFile{}
 	}
-	f.path = w.doc.Path()
-	f.stamp = w.doc.DiskStamp()
-	s.put(f)
-	w.projectBreakpoints()
-	if hadPoints || len(f.points) > 0 {
+	previous := s.saved[key]
+	delete(s.saved, key)
+	live.path, live.stamp = path, e.doc.DiskStamp()
+	s.put(live)
+	if e.doc.Dirty() {
+		frozen.path, frozen.stamp = path, e.doc.DiskStamp()
+		s.remember(key, frozen)
+	}
+	if e == w.openDocument {
+		w.projectBreakpoints()
+	}
+	if previous != nil && len(previous.points) > 0 || len(live.points) > 0 || len(frozen.points) > 0 {
 		w.persistBreakpoints()
 	}
 }
 
-// Keep moves during editing separate from edits to the definitions. Returning
-// to the save point also restores markers whose entire lines were deleted.
+func (s *BreakpointStore) remember(key string, f breakpointFile) {
+	if s.saved == nil {
+		s.saved = make(map[string]*breakpointFile)
+	}
+	s.saved[key] = &f
+}
+
+// Returning to the save point also restores markers on deleted lines.
 func (w *Workbench) trackBreakpointEdits() {
 	s := &w.points
+	key := sourceKey(w.doc.Path())
 	if !w.doc.Dirty() {
-		if s.saved != nil {
-			s.put(*s.saved)
-			s.saved = nil
+		if s.saved[key] != nil {
+			s.discard(w.doc.Path())
 			w.projectBreakpoints()
 		}
 		return
 	}
-	f := s.files[sourceKey(w.doc.Path())]
-	if s.saved == nil {
+	f := s.files[key]
+	if key != "" && s.saved[key] == nil {
 		f.path = w.doc.Path()
-		s.saved = &f
+		s.remember(key, f)
 	}
 	if len(f.points) != 0 {
 		w.captureBreakpoints(false)
@@ -128,6 +149,7 @@ func (w *Workbench) trackBreakpointEdits() {
 func (w *Workbench) captureBreakpoints(explicit bool) {
 	s := &w.points
 	path := w.doc.Path()
+	saved := s.saved[sourceKey(path)]
 	f := s.files[sourceKey(path)]
 	if len(f.points) == 0 {
 		f.path = path
@@ -135,8 +157,8 @@ func (w *Workbench) captureBreakpoints(explicit bool) {
 	}
 	markers := w.doc.Breakpoints()
 	total := s.count - len(f.points) + len(markers)
-	if s.saved != nil && len(s.saved.points) > len(markers) {
-		total += len(s.saved.points) - len(markers)
+	if saved != nil && len(saved.points) > len(markers) {
+		total += len(saved.points) - len(markers)
 	}
 	if total > dap.MaxBreakpoints {
 		w.files.status = fmt.Sprintf("Limit: %d workspace breakpoints", dap.MaxBreakpoints)
@@ -161,12 +183,12 @@ func (w *Workbench) captureBreakpoints(explicit bool) {
 	if explicit {
 		// Removing a marker is a user action, not a transient deletion caused by
 		// editing text. Apply that removal to the saved position by stable ID.
-		if s.saved != nil {
+		if saved != nil {
 			for _, m := range markers {
 				delete(byID, m.ID)
 			}
 			for id := range byID {
-				s.saved.points = changedPoints(s.saved.points, id, "Remove", 0)
+				saved.points = changedPoints(saved.points, id, "Remove", 0)
 			}
 		}
 		w.persistBreakpoints()
@@ -198,8 +220,10 @@ func (w *Workbench) changePoints(key string, all bool, id int, action string, li
 		f.points = updated
 		w.points.put(f)
 	}
-	if saved := w.points.saved; saved != nil && action != "Move" && (all || key == sourceKey(saved.path)) {
-		saved.points = changedPoints(saved.points, id, action, line)
+	for k, saved := range w.points.saved {
+		if action != "Move" && (all || key == k) {
+			saved.points = changedPoints(saved.points, id, action, line)
+		}
 	}
 	w.persistBreakpoints()
 	w.breakpointsChanged()

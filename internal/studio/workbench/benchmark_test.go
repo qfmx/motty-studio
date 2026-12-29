@@ -58,6 +58,7 @@ func TestST014LargeDocument(t *testing.T) {
 	if w.doc.Dirty() {
 		t.Fatal(w.files.status)
 	}
+	w.closeDocuments(false)
 	benchmarkOpen(t, w, d, path)
 	if w.doc.Text() != want {
 		t.Fatal("large document changed during save and reopen")
@@ -76,6 +77,7 @@ func BenchmarkST006Open(b *testing.B) {
 			b.SetBytes(int64(len(f.Source)))
 			samples := make(timings, 0, 1024)
 			for b.Loop() {
+				w.closeDocuments(false)
 				start := benchNow()
 				benchmarkOpen(b, w, driver, path)
 				samples = append(samples, benchNow()-start)

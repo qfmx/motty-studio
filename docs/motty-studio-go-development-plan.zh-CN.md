@@ -1,6 +1,6 @@
 # Motty Studio · Go 日常开发版实施细则
 
-2026-12-28 · Windows 11 x64 首发 · **[ST-015](motty-studio-development.zh-CN.md#st-015)、[ST-016](motty-studio-development.zh-CN.md#st-016) 已实现并通过无头测试，原生选择器及系统主题切换待复验；ST-017～039 待开发**
+2026-12-29 · Windows 11 x64 首发 · **[ST-015](motty-studio-development.zh-CN.md#st-015)、[ST-016](motty-studio-development.zh-CN.md#st-016)、[ST-017](motty-studio-development.zh-CN.md#st-017) 已实现并通过无头测试，原生选择器及系统主题切换待复验；ST-018～039 待开发**
 
 [总方案与 12 项需求](motty-studio-development-plan.zh-CN.md#go-daily) · [现有功能及启动参数](motty-studio-development.zh-CN.md) · [M0 证据与限制](motty-studio-st-014-review.zh-CN.md)
 
@@ -16,9 +16,9 @@
 
 | 当前代码 | 目标改造 | 必须保持的约束 |
 | --- | --- | --- |
-| [Workbench](../internal/studio/workbench/workbench.go) 直接持有 `doc`、`docID` 和一套文件操作状态 | 增加项目会话、文档表和编辑器组；工具栏只查询当前焦点，不拥有文档 | 异步保存 A 时切到 B，结果仍归 A；关闭重开同一路径不复用旧实例 |
-| [Editor](../internal/studio/editor/buffer.go) 同时持有文本、撤销、折叠、输入和绘制状态 | 先让每个打开文件有独立实例，再拆共享正文和视图；验证 Viva 文本控件的选区与撤销耦合 | 同文档双栏只保存一次；选区、滚动和折叠各自独立，IME 只交给当前视图 |
-| [磁盘保存](../internal/studio/document/draft.go) 通过 `Draft` 与 `Version` 校验 | 保存请求额外带文档实例和修订号；成功后推进正确的磁盘基线 | 保存第 8 版期间编辑到第 9 版，第 9 版仍显示未保存；同一文件写入串行 |
+| [Workbench](../internal/studio/workbench/workbench.go) 通过[会话文档表](../internal/studio/workbench/documents.go)选择活动实例 | 项目树、标签和编辑器组复用文档表；工具栏只查询当前焦点，不拥有文档 | 异步保存 A 时切到 B，结果仍归 A；关闭重开同一路径不复用旧实例 |
+| [Editor](../internal/studio/editor/buffer.go) 按文档共享文本和撤销栈，视图轮流接管选区和输入 | 扩展到两个同时可见的视图 | 同文档双栏只保存一次；选区、滚动和折叠各自独立，IME 只交给当前视图 |
+| [磁盘保存](../internal/studio/document/draft.go) 通过 `Draft` 与 `Version` 校验，由[保存队列](../internal/studio/workbench/save.go)按实例和修订结算 | 文件操作和分栏复用写入队列 | 保存第 8 版期间编辑到第 9 版，第 9 版仍显示未保存；同一文件写入串行 |
 | [LSP 同步](../internal/studio/lsp/sync.go) 换文档即关闭旧 URI | 一条工作区连接维护多份同步状态；[语言绑定](../internal/studio/workbench/language.go)按实例投递 | 切标签只换焦点，不发 `didClose`；相同 URI 两个视图只发一次 `didOpen` |
 | [调试入口](../internal/studio/workbench/debug.go) 从活动文档取路径和断点 | 启动目标来自配置；断点属于项目源码，暂停位置属于当前会话 | 在调试范围内浏览已保存源码不停止调试；切栈帧不能在同名文件画错执行行 |
 | [工具进程](../internal/studio/toolprocess/process.go) 采用协议标准流并丢弃 stderr | 复用进程树归属和回收逻辑，为构建与运行增加独立输出管道 | 不改变 LSP/DAP 协议流，不把运行输出送进 Studio 日志，终端另走 PTY |
@@ -83,21 +83,21 @@
 
 ### 2.3 ST-017 文档表与保存队列
 
-前置：ST-015。按 A、B、C、D 顺序交付。ST-017 先在一个可见编辑区内验证多份文档，用“打开的文档”列表切换；ST-019 再接入标签外观、预览和排序。保留无项目时打开单文件的能力。
+前置：ST-015。[A、B、C、D 操作与验收记录](motty-studio-development.zh-CN.md#st-017)。ST-017 先在一个可见编辑区内验证多份文档，用“打开的文档”列表切换；ST-019 再接入标签外观、预览和排序。保留无项目时打开单文件的能力。
 
-- [ ] **ST-017-A 文档注册表、唯一身份与重复打开复用**（无内部前置）
+- [x] **ST-017-A 文档注册表、唯一身份与重复打开复用**（无内部前置）
   - 从 [Workbench](../internal/studio/workbench/workbench.go) 和 [打开流程](../internal/studio/workbench/files.go) 拆出按项目会话管理的文档表。登记实例 ID、规范路径、磁盘身份、修订号和保存基线。活动项只记录所选实例；未命名草稿各有独立 ID。合并同一文件的并发打开请求，切换时不销毁原草稿。
   - 验收：两个目录中的 `main.go` 各自保留修改；同一文件以不同大小写、相对路径或目录联接打开时，按实际文件身份去重。连续新建两个草稿不混用。关闭后重开获得新 ID，旧读取结果不得替换新实例或抢走焦点。
 
-- [ ] **ST-017-B 文档与编辑器视图分离**（前置 ST-017-A）
+- [x] **ST-017-B 文档与编辑器视图分离**（前置 ST-017-A）
   - 改造 [Editor](../internal/studio/editor/buffer.go) 和[源码快照](../internal/studio/editor/source_snapshot.go)。文档拥有正文、修订、撤销历史、保存点、BOM 和逐行换行信息；视图拥有选区、光标、滚动、折叠、输入法和补全浮窗。先验证 Viva 的选区与撤销如何分离，再确定适配方式；不复制正文来模拟多个视图。
   - 验收：编辑 A、切到 B、再回 A，撤销只影响 A。销毁并重建 A 的视图不清空草稿和撤销栈。用两个测试视图验证同一正文只有一份修改记录；预编辑不产生正式修订，取消组合输入不改变保存点。此步不要求可见双栏。
 
-- [ ] **ST-017-C 异步保存队列与版本一致性**（前置 ST-017-B）
+- [x] **ST-017-C 异步保存队列与版本一致性**（前置 ST-017-B）
   - 复用 [Draft](../internal/studio/document/draft.go) 和 [Version.Save](../internal/studio/document/save.go)。窗口线程冻结已提交的修订，后台按文档串行写入；不同文档互不锁住编辑。写入结果携带项目代次、实例 ID、请求序号和所存修订。另存时先保留目标路径，成功后才更新路径索引；多个草稿竞争同一目标时禁止覆盖。
   - 验收：用可控写入暂停 A 的第 8 版保存，继续编辑至第 9 版并切到 B。第 8 版成功后只更新 A 的磁盘基线，第 9 版仍有未保存标记；再次保存使用新基线。注入同时间戳外部改写、只读、磁盘满和另存冲突，保留草稿与原文件，不将失败误报为已保存。
 
-- [ ] **ST-017-D 全部保存、全部关闭与冲突处理**（前置 ST-017-C）
+- [x] **ST-017-D 全部保存、全部关闭与冲突处理**（前置 ST-017-C）
   - 让单项关闭、全部关闭、切换项目和退出共用[未保存确认及冲突对话框](../internal/studio/workbench/file_view.go)。按文档去重，逐项选择保存、放弃或取消；支持比较、重载、保留编辑和另存副本。先结算写入，确认没有失败或新修改后再执行放弃与关闭。
   - 验收：A 保存成功、B 冲突、C 选择放弃时，项目不得切换，A 如实显示已保存，B、C 草稿仍在。取消另存、写入中关闭、确认后又有编辑均不得丢数据。修复冲突重试后，每份文档只结算一次。
 

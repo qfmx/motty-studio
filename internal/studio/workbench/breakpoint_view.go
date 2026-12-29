@@ -251,7 +251,7 @@ func (w *Workbench) breakpointDialogs() {
 }
 
 func (w *Workbench) revealBreakpoint(path string, line int) {
-	if w.files.busy || line < 1 {
+	if w.files.busy || w.files.batch != nil || line < 1 {
 		return
 	}
 	if sameFilePath(w.doc.Path(), path) {
@@ -261,25 +261,23 @@ func (w *Workbench) revealBreakpoint(path string, line int) {
 		}
 		return
 	}
-	w.replaceEditor("Open breakpoint source?", func() {
-		w.runFile("Opening source", func() fileResult {
-			// A stored path (or a stack frame) is not authority to follow a new link.
-			real, err := filepath.EvalSymlinks(path)
-			if err != nil {
-				return fileResult{err: err}
-			}
-			if !sameFilePath(real, path) {
-				return fileResult{err: errors.New("source path changed")}
-			}
-			opened, err := document.Open(real)
-			if err != nil {
-				return fileResult{err: err}
-			}
-			if !sameFilePath(opened.Version.Path(), path) {
-				return fileResult{err: document.ErrConflict}
-			}
-			offset := text.OffsetAt(opened.Value, text.Position{Line: min(line, text.LineCount(opened.Value)) - 1})
-			return fileResult{opened: &opened, offset: offset}
-		})
+	w.runFile("Opening source", func() fileResult {
+		// A stored path (or a stack frame) is not authority to follow a new link.
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return fileResult{err: err}
+		}
+		if !sameFilePath(real, path) {
+			return fileResult{err: errors.New("source path changed")}
+		}
+		opened, err := document.Open(real)
+		if err != nil {
+			return fileResult{err: err}
+		}
+		if !sameFilePath(opened.Version.Path(), path) {
+			return fileResult{err: document.ErrConflict}
+		}
+		offset := text.OffsetAt(opened.Value, text.Position{Line: min(line, text.LineCount(opened.Value)) - 1})
+		return fileResult{opened: &opened, offset: offset}
 	})
 }

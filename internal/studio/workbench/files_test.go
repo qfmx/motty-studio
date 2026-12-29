@@ -13,7 +13,7 @@ import (
 func waitFile(t testing.TB, w *Workbench, d *app.Driver) {
 	t.Helper()
 	timeout := time.After(5 * time.Second)
-	for w.files.busy {
+	for w.files.busy || w.saving() || w.requested != "" {
 		select {
 		case <-d.Wakes():
 			if err := d.Pump(); err != nil {
@@ -71,6 +71,7 @@ func TestOpenEditSaveAndReopenFromWorkbench(t *testing.T) {
 	// The two original line endings tie; the default for inserted breaks is LF.
 	expectFile(t, file, "\ufeff// 新增😀\npackage main\r\n// 原始🙂\n")
 	edited, previous := w.doc.Text(), w.doc
+	shortcut(t, d, 'w')
 	pickOpen(t, d, file)
 	waitFile(t, w, d)
 	if w.doc == previous || w.doc.Dirty() || w.doc.Text() != edited {
@@ -122,7 +123,7 @@ func TestDirtyDiscardCancelAndSaveBeforeClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	local := w.doc.Text()
-	shortcut(t, d, 'n')
+	shortcut(t, d, 'w')
 	click(t, d, "Cancel")
 	if w.doc.Text() != local || !w.doc.Dirty() {
 		t.Fatal("cancel lost unsaved text")

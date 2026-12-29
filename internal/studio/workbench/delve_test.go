@@ -141,6 +141,7 @@ func TestDelveLifecycle(t *testing.T) {
 
 	file := w.doc.Path()
 	const sleeping = "package main\nimport (\"fmt\"; \"time\")\nfunc main() {\n\tfmt.Println(\"ready\")\n\ttime.Sleep(30*time.Second)\n}\n"
+	w.closeDocuments(false)
 	writeFile(t, file, sleeping)
 	w.OpenPath(file)
 	waitFile(t, w, d)

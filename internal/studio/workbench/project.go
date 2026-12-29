@@ -67,9 +67,10 @@ func (w *Workbench) OpenProject(path string) {
 // Use a private mailbox for each probe: even an uncancellable filesystem call
 // returning after Cancel cannot complete a later Open Folder request.
 func (w *Workbench) checkFolder(path string, accept func(workspace.Root)) {
-	if w.files.busy || w.files.confirm || w.files.conflict || w.files.comparing {
+	if w.files.busy || w.files.batch != nil || w.files.confirm || w.files.conflict || w.files.comparing {
 		return
 	}
+	w.cancelOpen()
 	w.DismissCompletion()
 	w.files.busy = true
 	inspect := w.folder.inspect
@@ -112,9 +113,12 @@ func (w *Workbench) confirmProject(root workspace.Root) {
 		prompt = "Open folder “" + root.Name() + "”?"
 	}
 	// The directory can disappear or be replaced during a prompt or save.
-	recheck := w.doc.Dirty() || w.folder.toolsPrompt
+	recheck := w.folder.toolsPrompt || w.saving()
+	for _, e := range w.entries {
+		recheck = recheck || e.doc.Dirty()
+	}
 	w.folder.toolsPrompt = false
-	w.replaceEditor(prompt, func() {
+	w.beginBatch(prompt, w.entries, func() {
 		if recheck && root.Path() != "" {
 			w.recheckRoot(root, func() { w.changeProject(root) })
 			return
@@ -158,11 +162,11 @@ func (w *Workbench) installProject(root workspace.Root) {
 	install := func() {
 		w.layout.ProjectHidden = false
 		if root.Path() == "" {
-			w.setDocument(editor.NewScratch())
+			w.resetDocuments(editor.NewScratch())
 			w.files.status = "Project closed"
 		} else {
 			w.folder.current = workspace.New(root, false)
-			w.setDocument(editor.NewUntitled())
+			w.resetDocuments(editor.NewUntitled())
 			w.visitProject(root.Path())
 			w.files.status = "Opened folder: " + root.Path()
 		}

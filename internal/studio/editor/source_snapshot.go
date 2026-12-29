@@ -8,10 +8,10 @@ import (
 
 // SourceSnapshot is immutable source for a completion or diagnostic provider.
 // Obtain it and publish results on the window thread; Value can be read by a
-// worker. An editor instance and revision are both required to apply results.
+// worker. A document instance and revision are both required to apply results.
 type SourceSnapshot struct {
 	Value string
-	owner *Editor
+	owner *Document
 	stamp sourceStamp
 }
 
@@ -19,16 +19,17 @@ type SourceSnapshot struct {
 func (s SourceSnapshot) Revision() uint64 { return s.stamp.revision }
 
 type sourceStamp struct {
+	journal  uint64 // invalidate replies across even a canceled preedit
 	revision uint64
 	path     string
 }
 
-func (s *Editor) sourceStamp() sourceStamp {
-	return sourceStamp{revision: s.buffer.TrackEdits(), path: s.Path()}
+func (s *Document) sourceStamp() sourceStamp {
+	return sourceStamp{revision: s.Revision(), journal: s.journal, path: s.Path()}
 }
 
 // SourceSnapshot reports no source while native IME preedit is active.
-func (s *Editor) SourceSnapshot() (SourceSnapshot, bool) {
+func (s *Document) SourceSnapshot() (SourceSnapshot, bool) {
 	if _, composing := s.buffer.Composition(); composing {
 		return SourceSnapshot{}, false
 	}
@@ -37,7 +38,7 @@ func (s *Editor) SourceSnapshot() (SourceSnapshot, bool) {
 
 func (s *Editor) currentSource(source SourceSnapshot) bool {
 	_, composing := s.buffer.Composition()
-	return !composing && source.owner == s && source.stamp == s.sourceStamp()
+	return !composing && source.owner == s.Document && source.stamp == s.sourceStamp()
 }
 
 func validSourceSpan(value string, span text.Span) bool {
@@ -54,11 +55,14 @@ type CursorSnapshot struct {
 
 func (s *Editor) CursorSnapshot() (CursorSnapshot, bool) {
 	source, ok := s.SourceSnapshot()
-	sel := s.buffer.Selection()
+	sel := s.selection
+	if s.active == s {
+		sel = s.buffer.Selection()
+	}
 	if !ok || s.snapshot.ReadOnly || sel.Start != sel.End {
 		return CursorSnapshot{}, false
 	}
-	return CursorSnapshot{source, s.buffer.ByteOffset(s.buffer.Caret())}, true
+	return CursorSnapshot{source, s.buffer.ByteOffset(sel.End)}, true
 }
 
 func (s *Editor) MatchesCursor(cursor CursorSnapshot) bool {
@@ -68,7 +72,7 @@ func (s *Editor) MatchesCursor(cursor CursorSnapshot) bool {
 
 // RevealSource jumps to an offset only if the source snapshot is still live.
 func (s *Editor) RevealSource(source SourceSnapshot, offset int) bool {
-	if s.snapshot.ReadOnly || !s.currentSource(source) || !validSourceSpan(source.Value, text.Span{Start: offset, End: offset}) {
+	if s.active != s || s.snapshot.ReadOnly || !s.currentSource(source) || !validSourceSpan(source.Value, text.Span{Start: offset, End: offset}) {
 		return false
 	}
 	s.revealOffset(offset, text.PositionAt(source.Value, offset).Line+1)

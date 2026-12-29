@@ -3,6 +3,7 @@ package workbench
 import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	"motty/internal/studio/document"
 	"motty/internal/studio/editor"
 	"motty/internal/studio/workspace"
 )
@@ -49,12 +50,11 @@ func toolWithID(id string) tool {
 
 // Workbench lives on the window thread and hosts one active local document.
 type Workbench struct {
-	layout    Layout
-	project   ui.SplitterState
-	main      ui.SplitterState
-	active    tool
-	doc       *editor.Editor
-	docID     int
+	layout  Layout
+	project ui.SplitterState
+	main    ui.SplitterState
+	active  tool
+	documentTable
 	files     fileState
 	folder    projectState
 	prefs     preferences
@@ -71,16 +71,16 @@ func New(layout Layout, wake func()) *Workbench {
 		layout = DefaultLayout()
 	}
 	w := &Workbench{
-		layout:    layout,
-		project:   ui.SplitterState{Ratio: layout.ProjectRatio},
-		main:      ui.SplitterState{Ratio: layout.MainRatio},
-		active:    toolWithID(layout.ActiveTool),
-		doc:       editor.NewScratch(),
-		folder:    projectState{inspect: workspace.Inspect},
-		files:     fileState{done: make(chan fileResult, 1), wake: wake},
-		focusNext: editorPane,
+		layout:        layout,
+		project:       ui.SplitterState{Ratio: layout.ProjectRatio},
+		main:          ui.SplitterState{Ratio: layout.MainRatio},
+		active:        toolWithID(layout.ActiveTool),
+		documentTable: documentTable{read: document.Open},
+		folder:        projectState{inspect: workspace.Inspect},
+		files:         fileState{write: document.Draft.Save, done: make(chan fileResult, 1), wake: wake},
+		focusNext:     editorPane,
 	}
-	w.observeSource()
+	w.resetDocuments(editor.NewScratch())
 	w.applyPreferences()
 	return w
 }

@@ -124,8 +124,9 @@ func TestBreakpointMoveSaveDiscardAndSaveAs(t *testing.T) {
 	click(t, d, "Undo")
 	check(6)
 	insert()
-	pickOpen(t, d, other)
+	shortcut(t, d, 'w')
 	click(t, d, "Discard")
+	pickOpen(t, d, other)
 	waitFile(t, w, d)
 	openPointFile(t, w, d, main)
 	check(6)
@@ -148,6 +149,7 @@ func TestBreakpointMoveSaveDiscardAndSaveAs(t *testing.T) {
 	}
 	openPointFile(t, w, d, main)
 	check(7)
+	shortcut(t, d, 'w')
 	writeFile(t, main, "package main\nfunc main(){}\n")
 	openPointFile(t, w, d, main)
 	if !w.points.files[sourceKey(main)].stale {
@@ -181,6 +183,7 @@ func TestDelveMultiFileBreakpoints(t *testing.T) {
 	main := w.doc.Path()
 	dir := filepath.Dir(main)
 	other, third := filepath.Join(dir, "sum.go"), filepath.Join(dir, "print.go")
+	w.closeDocuments(false)
 	writeFile(t, main, "package main\nfunc main(){\n answer:=sum(2,3)\n show(answer)\n}\n")
 	writeFile(t, other, "package main\nfunc sum(a,b int)int{\n result:=a+b\n return result\n}\n")
 	writeFile(t, third, "package main\nimport \"fmt\"\nfunc show(answer int){\n fmt.Println(answer)\n}\n")
