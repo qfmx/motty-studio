@@ -36,7 +36,7 @@ func (w *Workbench) debugEnabled(command dap.Command) bool {
 	case debugStartAction:
 		return w.canDebug()
 	case debugStopAction:
-		return w.debug.cancel != nil && !w.debug.stopping
+		return w.debug.cancel != nil && (!w.debug.stopping || w.debug.state.DetachUnknown)
 	default:
 		return w.debug.canControl(command)
 	}
@@ -47,6 +47,10 @@ func (w *Workbench) runDebugAction(command dap.Command) {
 	case debugStartAction:
 		w.startDebug()
 	case debugStopAction:
+		if w.debug.state.DetachUnknown && w.debug.session != nil {
+			w.debug.session.RetryDetach()
+			return
+		}
 		w.stopDebug()
 	default:
 		w.debugControl(command)
@@ -79,10 +83,18 @@ func (w *Workbench) debugKey(event gfx.KeyEvent) bool {
 func (w *Workbench) debugStatus() string {
 	d := &w.debug
 	switch {
+	case d.state.DetachUnknown:
+		return "Detach status unknown. Retry detach."
+	case d.stopping && d.target.PID != 0:
+		return "Detaching…"
 	case d.stopping:
 		return "Stopping…"
 	case d.starting != nil:
 		return "Starting Delve…"
+	case d.writeUnknown:
+		return "Write outcome unknown. Start a new session before editing values."
+	case d.write.done != nil:
+		return "Setting variable…"
 	case d.state.Failure != "":
 		return d.state.Failure
 	case d.message != "":
@@ -125,6 +137,12 @@ func (w *Workbench) debugView() {
 				if (action.command == debugStartAction) != (d.cancel == nil) {
 					continue
 				}
+				if d.target.PID != 0 && action.command == debugStopAction {
+					action.label = "Detach"
+					if d.state.DetachUnknown {
+						action.label = "Retry Detach"
+					}
+				}
 				ui.Key(action.label)
 				button := ui.Button(action.label).Small().Outline().Disabled(!w.debugEnabled(action.command))
 				if chord, ok := keymap.Parse(action.mods, action.key); ok {
@@ -134,13 +152,20 @@ func (w *Workbench) debugView() {
 					ui.After(func() { w.runDebugAction(action.command) })
 				}
 			}
+			if d.cancel == nil {
+				w.attachButton()
+			}
 			w.breakpointsButton()
 			if f := d.inspection.frame(); f != nil && f.Source.SourceReference == 0 && f.Line > 0 && d.config.CanDebug(filepath.Clean(f.Source.Path)) && !sameFilePath(filepath.Clean(f.Source.Path), w.doc.Path()) {
 				if ui.Button("Open Source").XSmall().Outline().Disabled(w.files.busy).Tooltip(f.Source.Path).Clicked() {
 					ui.After(func() { w.revealBreakpoint(filepath.Clean(f.Source.Path), f.Line) })
 				}
 			}
-			ui.Text(w.debugStatus()).Grow(1).FontSize(12).Bold().Ellipsis().EllipsisTooltip(true)
+			status := w.debugStatus()
+			if d.target.PID != 0 {
+				status = "Attached · " + processLabel(d.target) + " · " + status
+			}
+			ui.Text(status).Grow(1).FontSize(12).Bold().Ellipsis().EllipsisTooltip(true)
 		})
 		if p := d.inspection; p != nil && p.session.IsPaused(p.stopID) {
 			ui.KeyInt(int(p.stopID))
@@ -154,6 +179,17 @@ func (w *Workbench) debugView() {
 					w.debugConsole()
 				})
 			})
+			return
+		}
+		if ui.Button("Watch").XSmall().Outline().Clicked() {
+			if d.view == "Watch" {
+				d.view = ""
+			} else {
+				d.view = "Watch"
+			}
+		}
+		if d.view == "Watch" {
+			w.watchView(nil)
 			return
 		}
 		target := "Go package: " + d.config.Dir
@@ -188,7 +224,11 @@ func (w *Workbench) debugConsole() {
 				}
 			}
 			for _, out := range d.state.Output {
-				ui.Text(strings.TrimRight(out.Text, "\r\n")).FontSize(12).Ellipsis().EllipsisTooltip(true)
+				line := strings.TrimRight(out.Text, "\r\n")
+				if out.Path != "" && out.Line > 0 {
+					line = fmt.Sprintf("%s:%d · %s", w.sourceLabel(filepath.Clean(out.Path)), out.Line, line)
+				}
+				ui.Text(line).FontSize(12).Ellipsis().EllipsisTooltip(true)
 			}
 		})
 	})

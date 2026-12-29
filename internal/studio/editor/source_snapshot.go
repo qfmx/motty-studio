@@ -78,3 +78,20 @@ func (s *Editor) RevealSource(source SourceSnapshot, offset int) bool {
 	s.revealOffset(offset, text.PositionAt(source.Value, offset).Line+1)
 	return true
 }
+
+// SelectedSource returns only committed text for the evaluation form.
+func (s *Editor) SelectedSource() string {
+	source, ok := s.SourceSnapshot()
+	if !ok {
+		return ""
+	}
+	sel := s.selection
+	if s.active == s {
+		sel = s.buffer.Selection()
+	}
+	a, b := s.buffer.ByteOffset(sel.Start), s.buffer.ByteOffset(sel.End)
+	if max(a, b)-min(a, b) > 2048 {
+		return ""
+	}
+	return source.Value[min(a, b):max(a, b)]
+}

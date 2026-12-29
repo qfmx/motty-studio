@@ -109,7 +109,12 @@ func (w *Workbench) RequestClose(allow func()) {
 	w.files.comparing = false
 	w.files.diff = nil
 	w.beginBatch("Close Studio?", w.entries, func() {
-		w.flushBreakpointChanges(func() { w.stopDebug(); allow() })
+		w.flushBreakpointChanges(func() {
+			if !w.detachBefore(allow) {
+				w.stopDebug()
+				allow()
+			}
+		})
 	})
 	w.files.wake()
 }

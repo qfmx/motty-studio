@@ -400,7 +400,7 @@ func TestBreakpointPersistenceIgnoresOutOfScopeAndUntitled(t *testing.T) {
 	}
 }
 
-func TestBreakpointPersistencePreservesDormantExpressions(t *testing.T) {
+func TestBreakpointPersistencePreservesExpressionsForNegotiation(t *testing.T) {
 	root := breakpointRoot(t)
 	scope := breakpointScope{root: root}
 	writeFile(t, filepath.Join(root, "main.go"), "package main\nfunc f(){}\n")
@@ -420,8 +420,14 @@ func TestBreakpointPersistencePreservesDormantExpressions(t *testing.T) {
 		t.Fatal(store)
 	}
 	for _, f := range store.files {
-		if len(f.source().Points) != 0 {
-			t.Fatal("unnegotiated breakpoint sent")
+		points := f.source().Points
+		if len(points) != 2 || points[0].Condition != "a == 2" || points[1].LogMessage != "result={result}" {
+			t.Fatal("lost expression before DAP negotiation", points)
+		}
+		for _, point := range points {
+			if point.Unsupported(dap.Capabilities{}) == "" {
+				t.Fatal("unnegotiated breakpoint accepted")
+			}
 		}
 	}
 	out, err := json.Marshal(store.snapshot(scope))

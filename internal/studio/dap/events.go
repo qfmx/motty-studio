@@ -35,12 +35,19 @@ func (m *machine) response(msg wireMessage) error {
 	if p.command != msg.Command {
 		return errors.New("DAP response command does not match request")
 	}
+	if msg.RequestSeq == m.writing {
+		m.writing = 0
+	}
 	if msg.RequestSeq == m.control {
 		m.control = 0
 	}
 	var rejected error
 	if !*msg.Success {
 		message := bounded(msg.Message, 512)
+		var detail struct{ Error struct{ Format string } }
+		if json.Unmarshal(msg.Body, &detail) == nil && detail.Error.Format != "" {
+			message = bounded(detail.Error.Format, 512)
+		}
 		if message == "" {
 			message = "adapter rejected the request"
 		}
@@ -48,7 +55,7 @@ func (m *machine) response(msg wireMessage) error {
 	}
 	if p.job != nil {
 		if rejected == nil && p.job.source != nil {
-			if err := m.bindBreakpoints(*p.job.source, msg.Body); err != nil {
+			if err := m.bindBreakpoints(*p.job.source, p.capabilities, msg.Body); err != nil {
 				p.job.reply <- result{err: err}
 				return err
 			}
@@ -62,6 +69,10 @@ func (m *machine) response(msg wireMessage) error {
 		return nil
 	}
 	if p.command == "disconnect" {
+		if rejected != nil && m.config.Mode == Attach && !m.exited {
+			m.markDetachUnknown()
+			return nil
+		}
 		if m.failure == nil {
 			m.failure = rejected
 		}
@@ -92,7 +103,7 @@ func (m *machine) response(msg wireMessage) error {
 		m.acceptedStart = true
 		m.finishStartup()
 	case "setBreakpoints":
-		if err := m.bindBreakpoints(m.config.Breakpoints[m.configIndex], msg.Body); err != nil {
+		if err := m.bindBreakpoints(m.config.Breakpoints[m.configIndex], p.capabilities, msg.Body); err != nil {
 			return err
 		}
 		m.configIndex++
@@ -115,22 +126,41 @@ func breakpointArgs(source SourceBreakpoints) any {
 	}{wireSource{source.Path}, points}
 }
 
-func (m *machine) bindBreakpoints(source SourceBreakpoints, raw json.RawMessage) error {
+// Filter whole points, never individual fields. Even an empty replacement
+// must be sent to clear a previously installed point on this source.
+func (m *machine) supportedArgs(source SourceBreakpoints) any {
+	source.Points = slices.DeleteFunc(slices.Clone(source.Points), func(p SourceBreakpoint) bool { return p.Unsupported(m.state.Capabilities) != "" })
+	return breakpointArgs(source)
+}
+
+func (m *machine) bindBreakpoints(source SourceBreakpoints, sent Capabilities, raw json.RawMessage) error {
 	var body struct {
 		Breakpoints []wireBreakpoint `json:"breakpoints"`
 	}
-	if json.Unmarshal(raw, &body) != nil || body.Breakpoints == nil || len(body.Breakpoints) != len(source.Points) {
+	if json.Unmarshal(raw, &body) != nil || body.Breakpoints == nil {
 		return errors.New("invalid DAP setBreakpoints result")
 	}
 	// Adapter-created entries can appear before a replacement response. Only
 	// replace this requested source, including any now-claimed adapter IDs.
 	bound := make([]Breakpoint, len(source.Points))
 	ids := make(map[int]bool)
-	for i, bp := range body.Breakpoints {
-		bound[i] = bp.breakpoint(source.Path, source.Points[i].Line)
+	for i, point := range source.Points {
+		if reason := point.Unsupported(sent); reason != "" {
+			bound[i] = Breakpoint{RequestedPath: source.Path, Path: source.Path, Line: point.Line, RequestedLine: point.Line, Unsupported: true, Message: reason}
+			continue
+		}
+		if len(body.Breakpoints) == 0 {
+			return errors.New("missing DAP breakpoint result")
+		}
+		bp := body.Breakpoints[0]
+		body.Breakpoints = body.Breakpoints[1:]
+		bound[i] = bp.breakpoint(source.Path, point.Line)
 		if bp.ID != nil {
 			ids[*bp.ID] = true
 		}
+	}
+	if len(body.Breakpoints) != 0 {
+		return errors.New("unexpected DAP breakpoint result")
 	}
 	kept := make([]Breakpoint, 0, len(m.state.Breakpoints)+len(bound))
 	at := -1
@@ -159,7 +189,7 @@ func (m *machine) bindBreakpoints(source SourceBreakpoints, raw json.RawMessage)
 
 func (m *machine) configureNext() error {
 	if m.configIndex < len(m.config.Breakpoints) {
-		return m.ask("setBreakpoints", breakpointArgs(m.config.Breakpoints[m.configIndex]), nil)
+		return m.ask("setBreakpoints", m.supportedArgs(m.config.Breakpoints[m.configIndex]), nil)
 	}
 	if m.state.Capabilities.ConfigurationDone {
 		return m.ask("configurationDone", nil, nil)
@@ -184,6 +214,14 @@ func (m *machine) event(msg wireMessage) error {
 		return nil
 	}
 	switch msg.Event {
+	case "capabilities":
+		// Events are partial updates, including explicit false values.
+		update := struct{ Capabilities Capabilities }{m.state.Capabilities}
+		if json.Unmarshal(msg.Body, &update) != nil {
+			return errors.New("invalid DAP capabilities event")
+		}
+		m.state.Capabilities = update.Capabilities
+		m.publish()
 	case "initialized":
 		if m.readyEvent {
 			return nil
@@ -221,11 +259,15 @@ func (m *machine) event(msg wireMessage) error {
 			m.running()
 		}
 	case "output":
-		var body struct{ Category, Output string }
+		var body struct {
+			Category, Output string
+			Source           wireSource
+			Line             int
+		}
 		if json.Unmarshal(msg.Body, &body) != nil {
 			return errors.New("invalid DAP output event")
 		}
-		m.output(body.Category, body.Output)
+		m.output(body.Category, body.Output, body.Source.Path, body.Line)
 	case "breakpoint":
 		return m.breakpointEvent(msg.Body)
 	case "exited":
@@ -249,7 +291,7 @@ func (m *machine) event(msg wireMessage) error {
 	return nil
 }
 
-func (m *machine) output(category, output string) {
+func (m *machine) output(category, output, path string, line int) {
 	if output == "" {
 		return
 	}
@@ -258,7 +300,7 @@ func (m *machine) output(category, output string) {
 		copy(m.state.Output, m.state.Output[1:])
 		m.state.Output = m.state.Output[:limit-1]
 	}
-	m.state.Output = append(m.state.Output, Output{bounded(category, 64), bounded(output, 4096)})
+	m.state.Output = append(m.state.Output, Output{Category: bounded(category, 64), Text: bounded(output, 4096), Path: bounded(path, 1024), Line: max(0, line)})
 	m.publish()
 }
 
@@ -334,6 +376,14 @@ func (m *machine) userRequest(j job) {
 		j.reply <- result{err: ErrState}
 		return
 	}
+	if m.writing != 0 && (j.control || j.write) || j.write && m.control != 0 {
+		j.reply <- result{err: ErrBusy}
+		return
+	}
+	if j.write && !m.state.Capabilities.SetVariable {
+		j.reply <- result{err: ErrState}
+		return
+	}
 	if j.source != nil {
 		for _, p := range m.pending {
 			if p.command == "setBreakpoints" {
@@ -373,7 +423,9 @@ func (m *machine) userRequest(j job) {
 		return
 	}
 	var args any
-	if len(j.args) != 0 {
+	if j.source != nil {
+		args = m.supportedArgs(*j.source)
+	} else if len(j.args) != 0 {
 		args = j.args
 	}
 	if err := m.ask(j.command, args, &j); err != nil {
@@ -389,7 +441,7 @@ func (m *machine) removeJobs(match func(*job) bool, why error) {
 		if why == context.Canceled && !p.job.inspection() {
 			// An adapter can still apply a canceled control or breakpoint set.
 			// Retain correlation until its reply or teardown.
-			if !p.cancelSent {
+			if !p.cancelSent && !p.job.write {
 				p.cancelSent = true
 				m.pending[id] = p
 				m.cancelAdapterRequest(id)

@@ -47,6 +47,7 @@ func (q *pageQuery[T]) take() ([]T, bool) {
 
 type variableNode struct {
 	variable dap.Variable
+	parent   int
 	depth    int // zero for a scope
 	expanded bool
 	children []*variableNode
@@ -70,6 +71,12 @@ type debugInspection struct {
 	scopeQuery  pageQuery[dap.Scope]
 	pending     map[*variableNode]bool
 	nodes       int
+	generation  uint64
+	results     map[int]*evaluation
+	expression  string
+	editing     *variableNode
+	setOpen     bool
+	newValue    string
 }
 
 func newInspection(s *dap.Session, stop *dap.Stop, wake func()) *debugInspection {
@@ -84,6 +91,12 @@ func newInspection(s *dap.Session, stop *dap.Stop, wake func()) *debugInspection
 }
 
 func (p *debugInspection) clearScopes() {
+	p.generation++
+	for _, e := range p.results {
+		e.job.stop()
+	}
+	p.results = nil
+	p.editing, p.setOpen, p.newValue = nil, false, ""
 	p.scopeQuery.stop()
 	p.scopeQuery = pageQuery[dap.Scope]{}
 	for node := range p.pending {
@@ -191,7 +204,7 @@ func (p *debugInspection) poll() {
 				node.query.truncated = true
 				break
 			}
-			node.children = append(node.children, &variableNode{variable: item, depth: node.depth + 1})
+			node.children = append(node.children, &variableNode{variable: item, parent: node.variable.Ref, depth: node.depth + 1})
 			p.nodes++
 		}
 	}
@@ -210,7 +223,7 @@ func (w *Workbench) clearInspection() {
 func (w *Workbench) syncInspection() {
 	d := &w.debug
 	stop := d.state.Stop
-	if stop == nil || d.control.done != nil || !d.session.IsPaused(stop.ID) {
+	if d.writeUnknown || stop == nil || d.control.done != nil || !d.session.IsPaused(stop.ID) {
 		w.clearInspection()
 		return
 	}
@@ -219,6 +232,7 @@ func (w *Workbench) syncInspection() {
 		d.inspection = newInspection(d.session, stop, w.files.wake)
 	}
 	d.inspection.poll()
+	d.inspection.syncWatches(&w.watches)
 	w.showFrame()
 }
 

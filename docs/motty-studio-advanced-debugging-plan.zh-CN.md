@@ -1,6 +1,8 @@
 # Motty Studio 高级调试开发方案
 
-2026-12-28 · DBG-01、DBG-02 已实现，DBG-03～08 待实施 · Windows x64 / Go / Delve 1.28.0 / Viva
+2026-12-29 · DBG-01～05 已实现，DBG-06 有寄存器限制，DBG-07 禁用，DBG-08 部分验收 · Windows x64 / Go / Delve 1.28.0 / Viva
+
+**当前状态**：[DBG-03～08 使用与实测](motty-studio-development.zh-CN.md#dbg-0308-高级调试)。下文保留原验收标准。Windows 上 Delve 1.28.0 异常退出时心跳目标未存活，不开放外部进程附加。
 
 **首个交付目标：** 在 `main.go` 和 `sum.go` 分别设置断点，关闭再打开 Studio，启动调试后依次命中两处。切换文件不结束会话，删掉一个文件的最后一枚断点不影响另一文件。这个场景通过后，再接入条件、日志、表达式和写变量。附加进程单独验收，不让外部进程的生命周期风险阻塞其他七项功能。
 
@@ -28,7 +30,7 @@
 1. 打开已保存的源码，在行号旁单击或按 `Ctrl+F8` 添加断点。打开另一文件重复操作，进入 **Debug → Breakpoints**，按路径或行号搜索，点击 **Line N** 定位。**Edit** 修改请求行，单项可启停、删除。**File** 操作影响该文件，**All** 操作影响整个工作区，包括被搜索隐藏的条目；批量清除需二次确认。无 Delve 时也能使用面板。
 2. 已配置 Delve 时，点击 **Back to Debug → Start Debugging**。调试范围内切换版本一致的 Go 文件不结束会话。暂停在其他文件时，点击 **Open Source** 跳转。调试中启停或删除断点会按文件同步，等待确认后才能继续或单步。
 3. 启动时若其他来源失效，可选择 **Cancel** 返回面板处理，或 **Skip and Start** 仅本次跳过。重新打开内容已变的文件后，先核对断点位置，必要时编辑或删除越界项，再点 **Confirm Lines**。当前文档磁盘冲突仍阻止启动；不持续监控整个源码树。
-4. [断点模型与同步](../internal/studio/workbench/breakpoints.go)在内存中使用规范文件路径和稳定 ID，面板优先展示相对路径。当前仅开放普通行断点；关闭项目及跨重启恢复见 [DBG-02](#dbg-02-断点持久化)，条件和日志编辑归 DBG-03。
+4. [断点模型与同步](../internal/studio/workbench/breakpoints.go)在内存中使用规范文件路径和稳定 ID，面板优先展示相对路径。关闭项目及跨重启恢复见 [DBG-02](#dbg-02-断点持久化)，条件和日志编辑归 DBG-03。
 
 [无头与真实工具用例](../internal/studio/workbench/breakpoints_test.go)包括同名文件隔离、保存与放弃、项目切换，以及真实 Delve 从 `main.go` 命中 `sum.go`，删空后者并动态加入、命中 `print.go`。在仓库根目录执行，确认真实工具用例为 `PASS` 而非 `SKIP`；不代替 Windows 原生桌面验收。
 
@@ -65,7 +67,7 @@ go test -tags dev ./internal/studio/dap ./internal/studio/workbench -run '^Test(
 
 - 使用 Studio 现有用户配置目录。Windows 正式版为 `%APPDATA%\motty-studio\workspaces\<工作区键>\debug.json`，开发版的配置目录名为 `motty-studio-dev`。不在项目内写配置、不从仓库导入调试设置。
 - 工作区键由规范根路径和范围模式共同生成。**Open Folder** 与同一路径的 `-debug-root` 共用目录树定义；仅传 `-debug-dir` 时独立保存该包目录的定义，不包含子目录。未选择范围、未命名文档、范围外文件仅保留内存标记。
-- 保存相对路径、稳定 ID、请求行、启用状态和类型。每个有断点的文件只存一份已保存内容的 SHA-256 指纹。适配器 ID、实际绑定行、验证结果、变量、输出、进程信息、凭据和授权不写入。预留的条件及日志字段为明文，不要写入秘密；在 DBG-03 协商能力之前只保留、不下发。
+- 保存相对路径、稳定 ID、请求行、启用状态和类型。每个有断点的文件只存一份已保存内容的 SHA-256 指纹。适配器 ID、实际绑定行、验证结果、变量、输出、进程信息、凭据和授权不写入。条件及日志字段为明文，不要写入秘密；仅在 DBG-03 协商到对应能力后下发。
 
 **恢复和错误处理**
 
@@ -156,7 +158,7 @@ go test -tags dev ./internal/studio/workbench -run '^Test(Delve)?BreakpointPersi
 ```powershell
 go test ./internal/studio/... -count=1
 $env:STUDIO_TEST_DLV = (Get-Command dlv -CommandType Application).Source
-go test ./internal/studio/workbench -run '^TestDelve' -count=1 -timeout 10m -v
+go test ./internal/studio/delve ./internal/studio/workbench -run '^TestDelve' -count=1 -timeout 10m -v
 ```
 
 发布前将版本、复现步骤、实测和未通过项补入[开发记录](motty-studio-development.zh-CN.md)。错误源码绑定、旧帧数据覆盖、写错变量、用户配置丢失、误杀附加目标或调试器残留均阻断对应能力发布。本文仅描述计划，不替代验收记录。

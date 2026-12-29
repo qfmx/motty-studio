@@ -161,13 +161,16 @@ func (s *Editor) pointer(event gfx.PointerEvent) gfx.EventResult {
 	if result := s.code.Pointer(event); result.Handled {
 		return result
 	}
-	if event.Kind != gfx.PointerDown || event.Button != gfx.PointerButtonPrimary || s.snapshot.ReadOnly {
+	if event.Kind != gfx.PointerDown || s.snapshot.ReadOnly {
 		return gfx.EventResult{}
 	}
 	if _, composing := s.buffer.Composition(); composing {
 		return gfx.EventResult{}
 	}
 	part, ok := event.Target.In(s.canvas.Parts())
+	if event.Button != gfx.PointerButtonPrimary && !(event.Button == gfx.PointerButtonSecondary && ok && part == breakpointPart && s.OnEditBreakpoint != nil) {
+		return gfx.EventResult{}
+	}
 	if !ok {
 		s.DismissCompletion()
 		return gfx.EventResult{}
@@ -179,7 +182,12 @@ func (s *Editor) pointer(event gfx.PointerEvent) gfx.EventResult {
 	case part == breakpointPart:
 		value := s.buffer.String()
 		if offset, ok := s.code.OffsetAtY(event.Y - s.gutter.Y + s.code.ScrollY()); ok {
-			s.toggleBreakpoint(1 + strings.Count(value[:offset], "\n"))
+			line := 1 + strings.Count(value[:offset], "\n")
+			if event.Button == gfx.PointerButtonSecondary {
+				s.OnEditBreakpoint(line)
+			} else {
+				s.toggleBreakpoint(line)
+			}
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
 	case isFoldPart(part):

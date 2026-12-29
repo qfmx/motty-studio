@@ -151,6 +151,10 @@ func (w *Workbench) changeProject(root workspace.Root) {
 // Detach callbacks on the window thread first. The worker owns the old
 // resources while it joins them; no tool configuration crosses this boundary.
 func (w *Workbench) installProject(root workspace.Root) {
+	if w.detachBefore(func() { w.installProject(root) }) {
+		return
+	}
+	w.debug.picker.job.stop()
 	profile, wake, oldFile := w.prefs.profile, w.files.wake, w.bpDisk.file
 	w.folder.tree.stop()
 	w.folder.tree = nil
@@ -161,6 +165,7 @@ func (w *Workbench) installProject(root workspace.Root) {
 	debug := w.debug
 	w.folder.current = nil
 	w.debug, w.language = debugState{}, languageState{}
+	w.watches = watchList{}
 	w.points, w.bpView = BreakpointStore{}, breakpointPanel{}
 	install := func() {
 		w.layout.ProjectHidden = false

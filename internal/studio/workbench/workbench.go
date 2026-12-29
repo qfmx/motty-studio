@@ -60,6 +60,7 @@ type Workbench struct {
 	prefs     preferences
 	language  languageState
 	debug     debugState
+	watches   watchList
 	points    BreakpointStore
 	bpView    breakpointPanel
 	bpDisk    breakpointStorage
@@ -133,6 +134,8 @@ func (w *Workbench) View() {
 	w.folderDialogs()
 	w.preferenceDialogs()
 	w.breakpointDialogs()
+	w.expressionDialogs()
+	w.attachDialogs()
 }
 
 func (w *Workbench) toggleProject() {

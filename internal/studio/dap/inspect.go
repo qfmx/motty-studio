@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 const (
@@ -50,9 +51,11 @@ type Scope struct {
 }
 
 type Variable struct {
-	Name  string
-	Type  string
-	Value string
+	ReadOnly         bool `json:"-"`
+	PresentationHint struct{ Attributes []string }
+	Name             string
+	Type             string
+	Value            string
 	Reference
 }
 
@@ -181,6 +184,8 @@ func (s *Session) Variables(ctx context.Context, stopID uint64, ref Reference, s
 			if v.Ref < 0 || v.Named < 0 || v.Indexed < 0 {
 				return errors.New("invalid DAP variable reference")
 			}
+			v.ReadOnly = len(v.Name) > 256 || slices.Contains(v.PresentationHint.Attributes, "readOnly") || slices.Contains(v.PresentationHint.Attributes, "constant")
+			v.PresentationHint.Attributes = nil
 			v.Name, v.Type = bounded(v.Name, 256), bounded(v.Type, 256)
 			v.Value = bounded(v.Value, 2048)
 		}

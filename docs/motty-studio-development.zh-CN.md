@@ -146,7 +146,7 @@ go test ./internal/studio/workbench -run '^TestGoplsWorkspace$' -count=1 -timeou
 
 - 会话通过有界的 `Content-Length` 标准流收发 DAP JSON。`initialize` 成功后发送 `launch` / `attach`，收到 `initialized` 才逐文件发送完整断点集合；适配器支持时发送 `configurationDone`，不提前等待最终的 `launch` / `attach` 响应。
 - 断点快照区分请求行、实际绑定行和验证结果。处理 `stopped`、`continued`、`output`、`breakpoint`、`exited` 和 `terminated` 事件，保留有界的控制台尾部。继续和单步命令与当前暂停序号绑定；继续或再次暂停后，旧栈帧/变量查询失效，迟到结果不会覆盖新状态。
-- 用户停止时发送 `disconnect`。启动模式和附加模式遵循各自终止语义，不请求停止附加的外部目标。断开超时会关闭传输并回收本次启动的本地适配器；不接受适配器反向发来的终端或命令执行请求。协议和进程 IO 都不依赖 Viva 窗口线程。
+- 用户停止时发送 `disconnect`。启动模式和附加模式遵循各自终止语义，不请求停止附加的外部目标。启动模式断开超时会关闭传输并回收本次启动的本地适配器；附加模式超时保留连接等待确认或重试；不接受适配器反向发来的终端或命令执行请求。协议和进程 IO 都不依赖 Viva 窗口线程。
 
 **验收记录**：可控假适配器覆盖拆分消息、先 `initialized` 后最终 `launch` 回包、断点实际行移动、暂停/继续/单步其中的事件与响应乱序、失效查询、退出码、附加模式断开、启动超时和异常断线。另用本地 stdio 假适配器验证：忽略 `disconnect` 时会被强制关闭并等待回收。真实 Delve 的复现步骤见下节。协议测试：
 
@@ -191,7 +191,7 @@ go test ./internal/studio/workbench -run '^TestDelveWorkspace$' -count=10 -timeo
 2. 点击 `main.main` 栈帧，执行行定位到调用点（第 11 行），变量改为调用方的内容。点击 `main.sum` 回到第 6 行。切换栈帧只改变查看位置，不执行程序。其他文件的栈帧可查看变量和来源位置，但不会替换当前文档或在当前文件误标执行行。
 3. 按 `F8` 到第 7 行，查看 `result: int = 5`。按 `Shift+F8` 单步跳出；若仍在赋值行，按一次 `F8` 完成赋值。第 12 行 `main.main` 的 **Locals** 显示 `answer: int = 5`。按 `F9` 继续，变量树与执行标记清除，程序输出 `5` 并正常退出。
 
-默认展开第一个非高开销作用域。点击箭头展开或收起结构体、切片等子项；按适配器返回的数量和分页能力显示 **More variables** 或 **More frames**。单页请求最多 32 个索引项，未给出数量的作用域按整组读取并限制显示条数。每次暂停最多列出 512 个线程条目（另保留被截断的暂停线程）、每个线程最多 256 帧、每帧最多 32 个作用域和 512 个变量节点，变量树深度最多 12 层。暂不支持修改变量、表达式求值或 Watch。
+默认展开第一个非高开销作用域。点击箭头展开或收起结构体、切片等子项；按适配器返回的数量和分页能力显示 **More variables** 或 **More frames**。单页请求最多 32 个索引项，未给出数量的作用域按整组读取并限制显示条数。每次暂停最多列出 512 个线程条目（另保留被截断的暂停线程）、每个线程最多 256 帧、每帧最多 32 个作用域和 512 个变量节点，变量树深度最多 12 层。修改变量、表达式求值和 Watch 见下节。
 
 切换线程或栈帧会取消旧选择的查询。继续、单步、停止和断线会丢弃旧暂停的栈帧和变量引用；即使下一次暂停复用了相同的数字 ID，旧结果也不能回填。查询和解析在后台执行，不把变量内容写入 Studio 日志。
 
@@ -201,6 +201,31 @@ go test ./internal/studio/workbench -run '^TestDelveWorkspace$' -count=10 -timeo
 go test ./internal/studio/dap ./internal/studio/workbench -run 'Inspection' -count=1 -timeout 60s
 $env:STUDIO_TEST_DLV = (Get-Command dlv -CommandType Application).Source
 go test ./internal/studio/workbench -run '^TestDelve(Inspection|VariableTree)$' -count=1 -timeout 180s
+```
+
+## DBG-03～08 高级调试
+
+2026-12-29，Windows 11 x64、Go 1.27.5、Delve 1.28.0、Viva 无头工作台。按 [ST-012](#st-012-接入-delve) 配置可信包及工具。完整发布条件见[专项方案](motty-studio-advanced-debugging-plan.zh-CN.md#7-验收与发布条件)。
+
+- **DBG-03**：右键断点栏，或在 **Debug → Breakpoints → Edit** 中选择 **Pause** 或 **Log**。可选条件 `a == 2`，日志模板 `sum({a}, {b}) = {a+b}`。**Apply Line** 一次提交整项，取消不创建标记。条件和模板随断点明文保存，不应包含秘密。适配器不支持所需能力时跳过整项并显示原因。双文件样例中，`sum(1,3)`、`sum(2,3)` 仅第二次命中条件断点；无条件日志输出两次，加条件只输出第二次，均未进入可见暂停。
+- **DBG-04、05**：暂停并选择帧后进入 **Evaluate Expression**，可带入选中文本，输入 `a+b` 后点 **Evaluate**。可展开、复制值或 **Add to Watch**。**Watch** 支持增删、修改、启停和手动刷新。最多 32 条，同时 2 项，每项超时 2 秒。表达式跨会话保留到关闭工作区，不写盘。支持字段、索引、算术、比较、`len`、`cap`；不支持赋值、调用其他函数或 Delve 命令。固定样例中求值和监视均得 `5`，切到调用帧显示作用域错误，切回恢复。假适配器覆盖编辑、删除期间迟到的 Watch 回包。
+- **DBG-06**：在 **Variables → Set Value** 核对名称、类型和旧值，输入匹配类型的标量字面量，点 **Apply Value**。写入时不能切帧、继续、单步或再次写入，仍可停止。成功后重新读作用域和表达式；超时或断线不自动重试，结果未知时需结束会话。字符串、只读项、截断名称和没有可靠父引用的节点不提供修改入口。
+
+**DBG-06 尚未满足固定样例的输出标准。** 原始 `sum` 第 6 行把 `a` 改为 `7` 后，重新加载得到 `a=7`，求值和 Watch 都得到 `10`。但 Go 1.27.5 的 amd64 `-N -l` 构建在该行执行 `ADDQ BX, AX`，寄存器仍保留旧参数，单步后 `result=5`，程序输出 `5`。Delve 确认写入并不保证影响已经复制的值。对照样例通过 `read(&a) + read(&b)` 从内存重新读取，单步和程序输出均为 `10`。另测可寻址结构体的 bool、float64、int 字段逐次重读，输出 `&{true 2.5 7 safe}`。客户端不代写寄存器，不伪造目标输出。
+
+**DBG-07 默认禁用。** **Attach to Process…** 及 `Config.Attach` 均受安全检查限制，不提供用户开关。Windows 进程选择逻辑只读取同用户本机 Go 进程的路径、PID 和创建时间，不读取命令行和环境。真实测试仅使用测试自己构建并启动的[心跳程序](../internal/studio/delve/testdata/heartbeat/main.go)。暂停、运行各分离 10 次，PID、创建时间不变，心跳恢复，Delve 退出。另测附加中取消、断点、栈帧和 Watch `tick`。假适配器验证分离超时保留连接供重试，不请求终止目标。
+
+**阻塞原因**：Delve 1.28.0 使用 Windows `DebugActiveProcess`，本次检查未发现其关闭调试器退出时终止目标的默认行为。Studio 的工具 Job 使用 `KILL_ON_JOB_CLOSE`。模拟适配器异常结束后，心跳丢失，不能保证外部进程安全。`TestDelveDetachSafety/crash` 输出 `UNSAFE` 时，测试通过仅表示入口仍被禁用。需更换或修复调试器并复测崩溃、拒绝访问、目标退出、分离超时、窗口关闭等路径后再考虑开放。
+
+**DBG-08**：执行 Studio 默认及 `dev` 测试、`go vet`、真实 Delve 测试和 `TestDelveWorkspace` 十轮（20 个启动会话）。Viva 无头覆盖右键断点、中文模板、取消、焦点、快捷键、切帧和面板切换。原生桌面自动化服务超时，Windows 右键、系统输入法、缩放及关闭流程尚待原生验收。上述两项发布阻塞不因自动化用例通过而解除。
+
+```powershell
+go test ./cmd/studio ./internal/studio/... -count=1
+go test -tags dev ./cmd/studio ./internal/studio/... -count=1
+go vet -tags dev ./cmd/studio ./internal/studio/...
+$env:STUDIO_TEST_DLV = (Get-Command dlv -CommandType Application).Source
+go test -tags dev ./internal/studio/delve ./internal/studio/workbench -run '^TestDelve' -count=1 -timeout 10m -v
+go test -tags dev ./internal/studio/workbench -run '^TestDelveWorkspace$' -count=10 -timeout 10m -v
 ```
 
 ## ST-014 真实项目集成、故障恢复和评审

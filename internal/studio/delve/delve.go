@@ -107,12 +107,7 @@ func (e InvalidSources) Error() string {
 	return fmt.Sprintf("Review breakpoints in %d file(s) before starting.", len(e))
 }
 
-// Start runs off the window thread. The context owns both the initial dial-in
-// and the session, including a cancellation during the Go build.
-func (c Config) Start(ctx context.Context, file document.Version, sources []Source, wake func()) (*dap.Session, error) {
-	if !c.CanDebug(file.Path()) {
-		return nil, errors.New("open a Go source in the trusted debug source tree")
-	}
+func (c Config) checkedSources(ctx context.Context, file document.Version, sources []Source) ([]dap.SourceBreakpoints, error) {
 	resolved, err := NewProject(c.Command, c.Dir, c.Root)
 	if err != nil {
 		return nil, err
@@ -140,6 +135,19 @@ func (c Config) Start(ctx context.Context, file document.Version, sources []Sour
 	}
 	if len(invalid) > 0 {
 		return nil, invalid
+	}
+	return sets, nil
+}
+
+// Start runs off the window thread. The context owns both the initial dial-in
+// and the session, including a cancellation during the Go build.
+func (c Config) Start(ctx context.Context, file document.Version, sources []Source, wake func()) (*dap.Session, error) {
+	if !c.CanDebug(file.Path()) {
+		return nil, errors.New("open a Go source in the trusted debug source tree")
+	}
+	sets, err := c.checkedSources(ctx, file, sources)
+	if err != nil {
+		return nil, err
 	}
 	dir, err := os.MkdirTemp("", "motty-studio-dlv-*")
 	if err != nil {
@@ -175,8 +183,9 @@ func (c Config) Start(ctx context.Context, file document.Version, sources []Sour
 
 type transport struct {
 	net.Conn
-	process *toolprocess.Process
-	dir     string
+	process  *toolprocess.Process
+	attached bool
+	dir      string
 }
 
 func (c Config) connect(ctx context.Context) (*transport, error) {
@@ -217,6 +226,17 @@ func (c Config) connect(ctx context.Context) (*transport, error) {
 
 func (t *transport) Close() error {
 	err := t.Conn.Close()
+	if t.attached {
+		// Closing the job prematurely can kill a debuggee outside our tree.
+		// EOF asks Delve to leave. Only dispose its handles after natural exit.
+		select {
+		case <-t.process.Done():
+			return errors.Join(err, t.process.Close())
+		case <-time.After(5 * time.Second):
+			go func() { <-t.process.Done(); t.process.Close() }()
+			return errors.Join(err, errors.New("Delve did not exit; detach status unknown"))
+		}
+	}
 	// Let dlv finish its disconnect handler and remove the binary. A hung
 	// adapter or compiler is still owned by the job/process group.
 	select {

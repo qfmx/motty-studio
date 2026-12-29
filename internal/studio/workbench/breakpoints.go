@@ -265,13 +265,10 @@ func (w *Workbench) reviewFile(key string) {
 	w.breakpointsChanged()
 }
 
-// Preserve future definitions but do not send unnegotiated expressions.
-func (p point) advanced() bool { return p.spec.Condition != "" || p.spec.LogMessage != "" }
-
 func (f breakpointFile) enabledCount() int {
 	n := 0
 	for _, p := range f.points {
-		if !p.disabled && !p.advanced() {
+		if !p.disabled {
 			n++
 		}
 	}
@@ -284,7 +281,7 @@ func (f breakpointFile) source() delve.Source {
 		src.Stamp = document.Stamp{}
 	}
 	for _, p := range f.points {
-		if !p.disabled && !p.advanced() {
+		if !p.disabled {
 			src.Points = append(src.Points, p.spec)
 		}
 	}
@@ -327,9 +324,23 @@ func (w *Workbench) syncBreakpoints() {
 			choose(key, breakpointFile{path: old.path}, -len(old.points))
 		}
 	}
+	// Capabilities may change even while a set is in flight. Compare with
+	// what was actually negotiated, not just the last observed event.
+	renegotiate := map[string]bool{}
+	for _, bp := range d.state.Breakpoints {
+		if bp.RequestedLine == 0 {
+			continue
+		}
+		key := sourceKey(bp.RequestedPath)
+		f := d.sent[key]
+		i, ok := slices.BinarySearchFunc(f.points, bp.RequestedLine, func(p point, line int) int { return cmp.Compare(p.spec.Line, line) })
+		if ok && bp.Unsupported != (f.points[i].spec.Unsupported(d.state.Capabilities) != "") {
+			renegotiate[key] = true
+		}
+	}
 	for key, f := range w.points.files {
 		old := d.sent[key]
-		if f.revision == old.revision || d.skipped[f.path] != "" {
+		if f.revision == old.revision && !renegotiate[key] || d.skipped[f.path] != "" {
 			continue
 		}
 		delta := f.enabledCount() - old.enabledCount()
@@ -387,9 +398,6 @@ func (w *Workbench) marker(f breakpointFile, p point) (editor.Breakpoint, string
 	case p.disabled:
 		m.State = editor.BreakpointDisabled
 		return m, "○ Disabled"
-	case p.advanced():
-		m.State = editor.BreakpointRejected
-		return m, "Unsupported condition or logpoint"
 	case f.stale:
 		m.State = editor.BreakpointRejected
 		return m, "? Review source"
@@ -423,4 +431,43 @@ func (w *Workbench) projectBreakpoints() {
 		markers = append(markers, m)
 	}
 	w.doc.ProjectBreakpoints(markers)
+}
+
+func (w *Workbench) applyBreakpoint(key string, id int, spec dap.SourceBreakpoint) {
+	s := &w.points
+	f := s.files[key]
+	if slices.ContainsFunc(f.points, func(p point) bool { return p.spec.Line == spec.Line && p.id != id }) {
+		return
+	}
+	f.points = slices.Clone(f.points)
+	if id == 0 {
+		if key != sourceKey(w.doc.Path()) || s.count >= dap.MaxBreakpoints {
+			return
+		}
+		if len(f.points) == 0 {
+			f.path, f.stamp = w.doc.Path(), w.doc.DiskStamp()
+		}
+		s.nextID++
+		f.points = append(f.points, point{id: s.nextID, spec: spec})
+	} else {
+		i := slices.IndexFunc(f.points, func(p point) bool { return p.id == id })
+		if i < 0 || f.points[i].spec == spec {
+			return
+		}
+		f.points[i].spec = spec
+		// The condition is an explicit edit, unlike a draft's temporary line.
+		if saved := s.saved[key]; saved != nil {
+			saved.points = slices.Clone(saved.points)
+			for i, p := range saved.points {
+				if p.id == id {
+					saved.points[i].spec.Condition = spec.Condition
+					saved.points[i].spec.LogMessage = spec.LogMessage
+				}
+			}
+		}
+	}
+	slices.SortFunc(f.points, func(a, b point) int { return cmp.Compare(a.spec.Line, b.spec.Line) })
+	s.put(f)
+	w.persistBreakpoints()
+	w.breakpointsChanged()
 }

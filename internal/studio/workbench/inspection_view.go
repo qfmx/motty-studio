@@ -9,8 +9,9 @@ import (
 )
 
 func (w *Workbench) afterInspection(p *debugInspection, action func()) {
+	generation := p.generation
 	ui.After(func() {
-		if w.debug.inspection == p && p.session.IsPaused(p.stopID) {
+		if w.debug.inspection == p && p.generation == generation && !w.debug.writeLocked() && p.session.IsPaused(p.stopID) {
 			action()
 		}
 	})
@@ -43,7 +44,9 @@ func (w *Workbench) stackView(p *debugInspection) {
 		queryStatus(&p.threadQuery, "No threads.")
 		return
 	}
-	if ui.Select(&p.thread, p.threads, threadLabel).Label("Goroutine").XSmall().FillWidth().Height(22).ListMaxHeight(240).Changed() {
+	if w.debug.writeLocked() {
+		ui.Text(threadLabel(p.thread)).FontSize(12).Ellipsis()
+	} else if ui.Select(&p.thread, p.threads, threadLabel).Label("Goroutine").XSmall().FillWidth().Height(22).ListMaxHeight(240).Changed() {
 		w.afterInspection(p, func() {
 			p.selectThread(p.thread)
 			w.showFrame()
@@ -54,7 +57,7 @@ func (w *Workbench) stackView(p *debugInspection) {
 		ui.Column().FillWidth().Children(func() {
 			for i, frame := range p.frames {
 				ui.KeyInt(i)
-				row := ui.Button(frameLabel(i, frame)).XSmall().FillWidth().TextStart().Tooltip(frame.Name + " · " + frame.Source.Path)
+				row := ui.Button(frameLabel(i, frame)).Disabled(w.debug.writeLocked()).XSmall().FillWidth().TextStart().Tooltip(frame.Name + " · " + frame.Source.Path)
 				if i == p.frameIndex {
 					row.Secondary()
 				} else {
@@ -81,8 +84,17 @@ func (w *Workbench) stackView(p *debugInspection) {
 }
 
 func (w *Workbench) variablesView(p *debugInspection) {
+	w.inspectionTabs(p)
+	if w.debug.view == "Watch" {
+		w.watchView(p)
+		return
+	}
 	if p.frame() == nil {
 		ui.Text("No frame selected.").FontSize(12).Muted()
+		return
+	}
+	if w.debug.view == "Evaluate Expression" {
+		w.evaluateView(p)
 		return
 	}
 	ui.KeyInt(p.frame().ID)
@@ -114,7 +126,15 @@ func (w *Workbench) variableRows(p *debugInspection, nodes []*variableNode) {
 	for i, node := range nodes {
 		label := variableLabel(node)
 		if node.variable.Ref == 0 {
-			ui.Text(label).FontSize(12).Mono().Ellipsis().EllipsisTooltip(true)
+			ui.KeyInt(i)
+			ui.Row().FillWidth().Height(23).Items(ui.Center).Children(func() {
+				ui.Text(label).Grow(1).FontSize(12).Mono().Ellipsis().EllipsisTooltip(true)
+				if w.debug.state.Capabilities.SetVariable && node.parent > 0 && node.variable.Writable() && w.debug.view != "Watch" && w.debug.view != "Evaluate Expression" {
+					if ui.Button("Set Value").Ghost().XSmall().Disabled(w.debug.writeLocked()).Clicked() {
+						p.editing, p.newValue, p.setOpen = node, node.variable.Value, true
+					}
+				}
+			})
 			continue
 		}
 		ui.KeyInt(i)

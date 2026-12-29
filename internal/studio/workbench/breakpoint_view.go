@@ -11,24 +11,26 @@ import (
 
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
+	"motty/internal/studio/dap"
 	"motty/internal/studio/delve"
 	"motty/internal/studio/document"
 )
 
 type breakpointPanel struct {
-	saveFailed   bool
-	afterFailure func()
-	visible      bool
-	query        string
-	clear, all   bool
-	key          string
-	edit         bool
-	id           int
-	line         string
-	review       bool
-	invalid      delve.InvalidSources
-	leave        bool
-	navigate     func()
+	saveFailed                  bool
+	afterFailure                func()
+	visible                     bool
+	query                       string
+	clear, all                  bool
+	key                         string
+	edit                        bool
+	id                          int
+	line                        string
+	kind, condition, logMessage string
+	review                      bool
+	invalid                     delve.InvalidSources
+	leave                       bool
+	navigate                    func()
 }
 
 func (w *Workbench) breakpointsButton() {
@@ -112,6 +114,12 @@ func (w *Workbench) breakpointsView() {
 						ui.KeyInt(p.id)
 						ui.Row().Height(26).Gap(5).Items(ui.Center).Children(func() {
 							_, status := w.marker(f, p)
+							if p.spec.Condition != "" {
+								status += " · if " + p.spec.Condition
+							}
+							if p.spec.LogMessage != "" {
+								status += " · Log: " + p.spec.LogMessage
+							}
 							if ui.Button(label).XSmall().Ghost().Disabled(w.files.busy).Tooltip(name).Clicked() {
 								ui.After(func() { w.revealBreakpoint(f.path, p.spec.Line) })
 							}
@@ -124,7 +132,7 @@ func (w *Workbench) breakpointsView() {
 								ui.After(func() { w.changePoints(key, false, p.id, toggle, 0) })
 							}
 							if ui.Button("Edit").XSmall().Ghost().Disabled(w.files.busy).Clicked() {
-								v.key, v.id, v.line, v.edit = key, p.id, strconv.Itoa(p.spec.Line), true
+								v.openEditor(key, p)
 							}
 							if ui.Button("Remove").XSmall().Ghost().Disabled(w.files.busy).Clicked() {
 								ui.After(func() { w.changePoints(key, false, p.id, "Remove", 0) })
@@ -194,11 +202,18 @@ func (w *Workbench) breakpointDialogs() {
 	}
 	if v.edit {
 		f := w.points.files[v.key]
+		path := f.path
 		limit := f.stamp.Lines()
 		if v.key == sourceKey(w.doc.Path()) {
+			path = w.doc.Path()
 			limit = text.LineCount(w.doc.Text())
 		}
-		ui.Modal(&v.edit, "Edit breakpoint", ui.ModalSpec{Description: w.sourceLabel(f.path)}, func() {
+		ui.Modal(&v.edit, "Edit breakpoint", ui.ModalSpec{Description: w.sourceLabel(path)}, func() {
+			ui.Select(&v.kind, []string{"Pause", "Log"}, func(s string) string { return s }).Label("Breakpoint action").FillWidth()
+			ui.TextField(&v.condition, "Condition", "Condition (optional)").FillWidth()
+			if v.kind == "Log" {
+				ui.TextField(&v.logMessage, "Log message", "sum({a}, {b}) = {a+b}").FillWidth()
+			}
 			ui.TextField(&v.line, "Source line", "Line number").FillWidth()
 			ui.Text(fmt.Sprintf("Choose an unoccupied line from 1 to %d.", limit)).FontSize(12)
 		}, func() {
@@ -207,18 +222,27 @@ func (w *Workbench) breakpointDialogs() {
 			if ui.Button("Cancel").Outline().Clicked() {
 				v.edit = false
 			}
-			if ui.Button("Apply Line").Disabled(!valid).Clicked() {
+			spec := dap.SourceBreakpoint{Line: n, Condition: strings.TrimSpace(v.condition)}
+			if v.kind == "Log" {
+				spec.LogMessage = v.logMessage
+				valid = valid && strings.TrimSpace(v.logMessage) != ""
+			}
+			if ui.Button("Apply Line").Disabled(!valid || w.files.busy).Clicked() {
 				v.edit = false
-				ui.After(func() { w.changePoints(v.key, false, v.id, "Move", n) })
+				ui.After(func() { w.applyBreakpoint(v.key, v.id, spec) })
 			}
 		})
 	}
 	if v.leave {
-		ui.Modal(&v.leave, "Stop debugging to open this document?", ui.ModalSpec{Description: "The document is outside the selected source scope or changed since launch."}, nil, func() {
+		verb := "Stop"
+		if w.debug.target.PID != 0 {
+			verb = "Detach"
+		}
+		ui.Modal(&v.leave, verb+" debugging to open this document?", ui.ModalSpec{Description: "The document is outside the selected source scope or changed since launch."}, nil, func() {
 			if ui.Button("Cancel").Outline().Clicked() {
 				v.leave = false
 			}
-			if ui.Button("Stop and Open").Clicked() {
+			if ui.Button(verb + " and Open").Clicked() {
 				v.leave = false
 				ui.After(v.navigate)
 			}
@@ -280,4 +304,31 @@ func (w *Workbench) revealBreakpoint(path string, line int) {
 		offset := text.OffsetAt(opened.Value, text.Position{Line: min(line, text.LineCount(opened.Value)) - 1})
 		return fileResult{opened: &opened, offset: offset}
 	})
+}
+
+func (v *breakpointPanel) openEditor(key string, p point) {
+	v.key, v.id, v.line, v.edit = key, p.id, strconv.Itoa(p.spec.Line), true
+	v.kind, v.condition, v.logMessage = "Pause", p.spec.Condition, p.spec.LogMessage
+	if v.logMessage != "" {
+		v.kind = "Log"
+	}
+}
+
+func (w *Workbench) editGutterBreakpoint(line int) {
+	if w.files.busy {
+		return
+	}
+	key := sourceKey(w.doc.Path())
+	f := w.points.files[key]
+	target := point{spec: dap.SourceBreakpoint{Line: line}}
+	for _, p := range f.points {
+		if p.spec.Line == line {
+			target = p
+			break
+		}
+		if marker, _ := w.marker(f, p); marker.BoundLine == line {
+			target = p
+		}
+	}
+	w.bpView.openEditor(key, target)
 }

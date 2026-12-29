@@ -42,14 +42,15 @@ type Adapter = toolprocess.Config
 // Session owns one adapter connection. No methods touch the editor or wait on
 // UI callbacks. Call Control, Inspect and Close from a worker if used by a UI.
 type Session struct {
-	mu       sync.RWMutex
-	state    Snapshot
-	wake     func()
-	commands chan job
-	canceled chan struct{}
-	stop     chan struct{}
-	stopOnce sync.Once
-	done     chan struct{}
+	mu          sync.RWMutex
+	state       Snapshot
+	wake        func()
+	commands    chan job
+	canceled    chan struct{}
+	stop        chan struct{}
+	stopOnce    sync.Once
+	retryDetach chan struct{}
+	done        chan struct{}
 }
 
 type job struct {
@@ -57,6 +58,7 @@ type job struct {
 	command string
 	args    json.RawMessage
 	control bool
+	write   bool
 	source  *SourceBreakpoints
 	stopID  uint64
 	reply   chan result
@@ -68,10 +70,11 @@ type result struct {
 }
 
 type pendingRequest struct {
-	command    string
-	job        *job
-	epoch      uint64
-	cancelSent bool
+	command      string
+	job          *job
+	epoch        uint64
+	cancelSent   bool
+	capabilities Capabilities
 }
 
 type machine struct {
@@ -82,6 +85,7 @@ type machine struct {
 	pending map[int]pendingRequest
 	seq     int
 	control int
+	writing int
 
 	initialized   bool // initialize response
 	readyEvent    bool // initialized event
@@ -179,7 +183,7 @@ func start(ctx context.Context, stream io.ReadWriteCloser, config Config) *Sessi
 		}
 	}
 	s := &Session{state: cloneState(state), wake: config.Wake, commands: make(chan job, maxRequests),
-		canceled: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
+		canceled: make(chan struct{}, 1), stop: make(chan struct{}), retryDetach: make(chan struct{}, 1), done: make(chan struct{})}
 	m := &machine{s: s, config: config, state: state, out: make(chan []byte, maxRequests), pending: make(map[int]pendingRequest)}
 	go m.run(ctx, stream)
 	return s
@@ -212,7 +216,7 @@ func (s *Session) Done() <-chan struct{} { return s.done }
 
 // Close requests disconnect and waits for transport/process cleanup. For an
 // attached target the session does not request termination. A caller's wait
-// may expire, but the independently bounded cleanup continues.
+// may expire. Attach keeps the adapter alive for retry after a timeout.
 func (s *Session) Close(ctx context.Context) error {
 	s.stopOnce.Do(func() { close(s.stop) })
 	select {
@@ -220,6 +224,17 @@ func (s *Session) Close(ctx context.Context) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// RetryDetach is only actionable after an unconfirmed attach disconnect.
+func (s *Session) RetryDetach() {
+	if !s.Snapshot().DetachUnknown {
+		return
+	}
+	select {
+	case s.retryDetach <- struct{}{}:
+	default:
 	}
 }
 
@@ -278,11 +293,11 @@ func (s *Session) SetBreakpoints(ctx context.Context, source SourceBreakpoints) 
 		return err
 	}
 	source.Points = points
-	_, err = s.request(ctx, job{command: "setBreakpoints", source: &source}, breakpointArgs(source))
+	_, err = s.request(ctx, job{command: "setBreakpoints", source: &source}, nil)
 	return err
 }
 
-func (j *job) inspection() bool { return !j.control && j.source == nil }
+func (j *job) inspection() bool { return !j.control && !j.write && j.source == nil }
 
 // Inspect reads data for the named stop. Recheck IsPaused before publishing
 // returned data back to the UI, including results from typed inspections.
@@ -385,7 +400,10 @@ func (m *machine) ask(command string, args any, j *job) error {
 	if err := m.send(wireMessage{Type: "request", Command: command, Arguments: raw}); err != nil {
 		return err
 	}
-	m.pending[m.seq] = pendingRequest{command: command, job: j, epoch: m.epoch}
+	m.pending[m.seq] = pendingRequest{command: command, job: j, epoch: m.epoch, capabilities: m.state.Capabilities}
+	if j != nil && j.write {
+		m.writing = m.seq
+	}
 	if j != nil && j.control {
 		m.control = m.seq
 	}
@@ -403,6 +421,7 @@ func (m *machine) run(ctx context.Context, stream io.ReadWriteCloser) {
 			m.failure = fmt.Errorf("close DAP transport: %w", err)
 		}
 		workers.Wait()
+		m.state.DetachUnknown = false
 		m.state.Phase = Ended
 		if m.failure != nil {
 			m.state.Phase, m.state.Failure = Failed, m.failure.Error()
@@ -455,9 +474,21 @@ func (m *machine) run(ctx context.Context, stream io.ReadWriteCloser) {
 		case <-startupDeadline:
 			startupDeadline = nil
 			m.end(errors.New("DAP startup timed out"), true)
+		case <-m.s.retryDetach:
+			if m.state.DetachUnknown {
+				m.state.DetachUnknown = false
+				clear(m.pending) // only the newest disconnect attempt owns the timeout
+				m.endingAt = time.Now().Add(m.config.StopTimeout)
+				m.publish()
+				if err := m.disconnect(false); err != nil {
+					m.markDetachUnknown()
+				}
+			}
 		case <-endDeadline:
 			if !m.disconnecting {
 				m.end(nil, false) // adapter sent exited but omitted terminated
+			} else if m.config.Mode == Attach && !m.exited {
+				m.markDetachUnknown()
 			} else {
 				if m.failure == nil {
 					m.failure = errors.New("DAP disconnect timed out; adapter closed")
@@ -482,6 +513,9 @@ func (m *machine) run(ctx context.Context, stream io.ReadWriteCloser) {
 }
 
 func (m *machine) transportFailed(err error) {
+	if m.disconnecting && m.config.Mode == Attach && !m.exited {
+		m.failure = errors.New("connection lost; detach outcome unknown")
+	}
 	if m.failure == nil && !m.disconnecting && !m.exited {
 		m.failure = fmt.Errorf("DAP connection lost: %w", err)
 	}
@@ -501,14 +535,28 @@ func (m *machine) end(err error, terminate bool) {
 		m.finished = true
 		return
 	}
+	clear(m.pending) // abandoned startup responses cannot change phase
+	if err := m.disconnect(terminate); err != nil {
+		if m.config.Mode == Attach {
+			m.markDetachUnknown()
+			return
+		}
+		m.finished = true
+	}
+}
+
+func (m *machine) markDetachUnknown() {
+	m.endingAt = time.Time{}
+	m.state.DetachUnknown = true
+	m.publish()
+}
+
+func (m *machine) disconnect(terminate bool) error {
 	// Older adapters use the DAP defaults: launch terminates, attach detaches.
 	// With the capability, be explicit and never ask to kill an attached process.
 	var args any
 	if m.state.Capabilities.TerminateDebuggee {
 		args = map[string]bool{"terminateDebuggee": terminate && m.config.Mode == Launch && !m.exited}
 	}
-	clear(m.pending) // abandoned startup responses cannot change phase
-	if err := m.ask("disconnect", args, nil); err != nil {
-		m.finished = true
-	}
+	return m.ask("disconnect", args, nil)
 }

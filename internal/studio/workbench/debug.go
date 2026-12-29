@@ -17,23 +17,29 @@ type debugStart struct {
 }
 
 type debugState struct {
-	config   *delve.Config
-	cancel   context.CancelFunc
-	starting <-chan debugStart
-	session  *dap.Session
-	stopping bool
-	state    dap.Snapshot
-	message  string
+	target      delve.Process
+	afterDetach func()
+	picker      processPicker
+	config      *delve.Config
+	cancel      context.CancelFunc
+	starting    <-chan debugStart
+	session     *dap.Session
+	stopping    bool
+	state       dap.Snapshot
+	message     string
 
-	sent       map[string]breakpointFile
-	bindings   map[int]dap.Breakpoint
-	skipped    delve.InvalidSources
-	opened     map[string]document.Stamp
-	launched   time.Time
-	changed    bool
-	update     windowJob[error]
-	control    windowJob[error]
-	inspection *debugInspection
+	sent         map[string]breakpointFile
+	bindings     map[int]dap.Breakpoint
+	skipped      delve.InvalidSources
+	opened       map[string]document.Stamp
+	launched     time.Time
+	changed      bool
+	update       windowJob[error]
+	control      windowJob[error]
+	inspection   *debugInspection
+	write        windowJob[error]
+	writeUnknown bool
+	view         string
 }
 
 // ConfigureDelve installs the explicit launch target before opening the window.
@@ -60,7 +66,11 @@ func (w *Workbench) canDebug() bool {
 func (w *Workbench) startDebug() { w.launchDebug(nil) }
 
 func (w *Workbench) launchDebug(skipped delve.InvalidSources) {
-	if !w.canDebug() {
+	w.startSession(skipped, delve.Process{})
+}
+
+func (w *Workbench) startSession(skipped delve.InvalidSources, target delve.Process) {
+	if !w.canDebug() || target.PID != 0 && delve.AttachBlocker() != "" {
 		return
 	}
 	draft, ok := w.doc.Snapshot()
@@ -74,7 +84,8 @@ func (w *Workbench) launchDebug(skipped delve.InvalidSources) {
 	ready := make(chan debugStart, 1)
 	config, wake := w.debug.config, w.files.wake
 	w.bpView.visible = false
-	w.debug = debugState{
+	w.debug.picker.job.stop()
+	w.debug = debugState{target: target,
 		config: config, cancel: cancel, starting: ready, skipped: skipped,
 		sent: make(map[string]breakpointFile), launched: time.Now(),
 		opened: map[string]document.Stamp{sourceKey(w.doc.Path()): draft.Base.Stamp()},
@@ -82,7 +93,13 @@ func (w *Workbench) launchDebug(skipped delve.InvalidSources) {
 	sources := w.launchSources(&w.debug)
 	w.projectBreakpoints()
 	go func() {
-		session, err := config.Start(ctx, draft.Base, sources, wake)
+		var session *dap.Session
+		var err error
+		if target.PID != 0 {
+			session, err = config.Attach(ctx, target, draft.Base, sources, wake)
+		} else {
+			session, err = config.Start(ctx, draft.Base, sources, wake)
+		}
 		ready <- debugStart{session, err}
 		wake()
 	}()
@@ -109,6 +126,7 @@ func (w *Workbench) stopDebug() {
 	d.cancel()
 	d.update.stop()
 	d.control.stop()
+	d.write.stop()
 	w.clearInspection()
 	d.bindings, d.sent, d.opened, d.skipped = nil, nil, nil, nil
 	w.projectBreakpoints()
@@ -117,6 +135,7 @@ func (w *Workbench) stopDebug() {
 // CloseDebugger runs after the window loop. A launch still connecting must be
 // canceled and joined even when its first wake never reached the window.
 func (w *Workbench) CloseDebugger() {
+	w.debug.picker.job.stop()
 	w.stopDebug()
 	w.debug.join()
 }
@@ -134,7 +153,7 @@ func (d *debugState) join() {
 }
 
 func (d *debugState) canControl(command dap.Command) bool {
-	if d.session == nil || d.stopping || !d.state.Configured || d.control.done != nil || d.changed || d.update.done != nil {
+	if d.writeLocked() || d.session == nil || d.stopping || !d.state.Configured || d.control.done != nil || d.changed || d.update.done != nil {
 		return false
 	}
 	if command == dap.Pause {
@@ -171,6 +190,9 @@ func (w *Workbench) debugControl(command dap.Command) {
 
 func (w *Workbench) wakeDebug() {
 	d := &w.debug
+	if reply, ok := d.picker.job.poll(); ok {
+		d.picker.result = reply
+	}
 	if d.cancel == nil {
 		return
 	}
@@ -182,7 +204,7 @@ func (w *Workbench) wakeDebug() {
 				d.state.Phase = dap.Ended
 				if !d.stopping {
 					d.state.Phase, d.state.Failure = dap.Failed, result.err.Error()
-					if invalid, ok := result.err.(delve.InvalidSources); ok {
+					if invalid, ok := result.err.(delve.InvalidSources); ok && d.target.PID == 0 {
 						w.bpView.invalid = invalid
 						w.bpView.review = true
 					}
@@ -205,10 +227,18 @@ func (w *Workbench) wakeDebug() {
 	if d.session != nil {
 		d.state = d.session.Snapshot()
 	}
+	if d.write.done != nil && (d.state.Phase == dap.Failed || d.state.Phase == dap.Ending || d.state.Phase == dap.Ended) {
+		d.writeUnknown = true
+	}
 	switch d.state.Phase {
 	case dap.Ended, dap.Failed:
 		w.stopDebug()
 		d.session, d.cancel, d.stopping = nil, nil, false
+		after := d.afterDetach
+		d.target, d.afterDetach = delve.Process{}, nil
+		if after != nil && d.state.Phase == dap.Ended {
+			after()
+		}
 		return
 	case dap.Ending:
 		w.stopDebug()
@@ -217,8 +247,9 @@ func (w *Workbench) wakeDebug() {
 	if d.stopping || !d.state.Configured {
 		return
 	}
-	if d.update.done == nil && (updated || d.changed || !previous.Configured || !slices.Equal(previous.Breakpoints, d.state.Breakpoints)) {
+	if d.update.done == nil && (updated || d.changed || previous.Capabilities != d.state.Capabilities || !previous.Configured || !slices.Equal(previous.Breakpoints, d.state.Breakpoints)) {
 		w.syncBreakpoints()
 	}
 	w.syncInspection()
+	w.pollWrite()
 }

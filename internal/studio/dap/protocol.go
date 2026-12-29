@@ -32,10 +32,13 @@ const (
 )
 
 type Capabilities struct {
-	ConfigurationDone bool `json:"supportsConfigurationDoneRequest"`
-	TerminateDebuggee bool `json:"supportTerminateDebuggee"`
-	CancelRequest     bool `json:"supportsCancelRequest"`
-	DelayedStackTrace bool `json:"supportsDelayedStackTraceLoading"`
+	ConditionalBreakpoints bool `json:"supportsConditionalBreakpoints"`
+	LogPoints              bool `json:"supportsLogPoints"`
+	SetVariable            bool `json:"supportsSetVariable"`
+	ConfigurationDone      bool `json:"supportsConfigurationDoneRequest"`
+	TerminateDebuggee      bool `json:"supportTerminateDebuggee"`
+	CancelRequest          bool `json:"supportsCancelRequest"`
+	DelayedStackTrace      bool `json:"supportsDelayedStackTraceLoading"`
 }
 
 type SourceBreakpoint struct {
@@ -49,7 +52,18 @@ type SourceBreakpoints struct {
 	Points []SourceBreakpoint
 }
 
+func (p SourceBreakpoint) Unsupported(c Capabilities) string {
+	switch {
+	case p.Condition != "" && !c.ConditionalBreakpoints:
+		return "Adapter does not support conditional breakpoints"
+	case p.LogMessage != "" && !c.LogPoints:
+		return "Adapter does not support logpoints"
+	}
+	return ""
+}
+
 type Breakpoint struct {
+	Unsupported   bool
 	Path          string
 	RequestedPath string // original source, even when the adapter substitutes a path
 	RequestedLine int    // zero for adapter-created breakpoints
@@ -71,6 +85,8 @@ type Stop struct {
 }
 
 type Output struct {
+	Path     string
+	Line     int
 	Category string
 	Text     string
 }
@@ -79,15 +95,16 @@ type Output struct {
 // Phase Paused may arrive before the startup handshake is complete. Controls
 // and inspections become available when Configured is true.
 type Snapshot struct {
-	Phase        Phase
-	Configured   bool
-	Capabilities Capabilities
-	Stop         *Stop
-	Breakpoints  []Breakpoint
-	Output       []Output // bounded tail, oldest first
-	HasExitCode  bool
-	ExitCode     int
-	Failure      string
+	DetachUnknown bool
+	Phase         Phase
+	Configured    bool
+	Capabilities  Capabilities
+	Stop          *Stop
+	Breakpoints   []Breakpoint
+	Output        []Output // bounded tail, oldest first
+	HasExitCode   bool
+	ExitCode      int
+	Failure       string
 }
 
 type Command string

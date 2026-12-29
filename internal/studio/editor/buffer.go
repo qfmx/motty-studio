@@ -48,6 +48,7 @@ type Editor struct {
 	input                 window.TextInput
 	OnDebugKey            func(gfx.KeyEvent) bool
 	OnBreakpointsChanged  func()
+	OnEditBreakpoint      func(line int)
 	OnSourceChanged       func()                       // optional window-thread observer; never does tool I/O
 	OnCompletion          func(CompletionRequest) bool // true if an asynchronous provider accepted the request
 	OnDefinition          func(CursorSnapshot)

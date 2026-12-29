@@ -114,6 +114,55 @@ func TestInspectionSwitchDropsLateChildren(t *testing.T) {
 	if len(p.scopes[0].children) != 1 {
 		t.Fatal("a previous frame wrote to the new frame's tree")
 	}
+	// An edit supersedes an in-flight Watch even on the very same frame.
+	w.watches.save(0, "x")
+	w.watchChanged()
+	oldWatch := next("evaluate")
+	w.watches.save(1, "y")
+	w.watchChanged()
+	newWatch := next("evaluate")
+	reply(newWatch, `{"result":"new","type":"string"}`)
+	reply(oldWatch, `{"result":"old"}`)
+	waitDebug(t, w, d, "edited watch", func() bool { return p.results[1].root != nil })
+	if p.results[1].root.variable.Value != "new" {
+		t.Fatal("stale Watch result")
+	}
+	w.watches.save(1, "z")
+	w.watchChanged()
+	deleted := next("evaluate")
+	w.watches.entries = nil
+	w.watchChanged()
+	reply(deleted, `{"result":"deleted"}`)
+	if len(p.results) != 0 {
+		t.Fatal("retained deleted Watch")
+	}
+	// Two slots: a slow first evaluation must not block the second or
+	// allow a third until one slot is released.
+	for _, expr := range []string{"a", "b", "c"} {
+		w.watches.save(0, expr)
+	}
+	w.watchChanged()
+	first, second := next("evaluate"), next("evaluate")
+	if len(p.results) != 2 {
+		t.Fatalf("unbounded Watch requests: %d", len(p.results))
+	}
+	reply(second, `{"result":"second"}`)
+	third := next("evaluate")
+	if len(p.results) != 3 {
+		t.Fatal("Watch queue stalled")
+	}
+	reply(first, `{"result":"first"}`)
+	reply(third, `{"result":"third"}`)
+	waitDebug(t, w, d, "watch queue drain", func() bool {
+		for _, entry := range p.results {
+			if entry.root == nil {
+				return false
+			}
+		}
+		return true
+	})
+	w.watches.entries = nil
+	w.watchChanged()
 	click(t, d, "Goroutine")
 	click(t, d, threadLabel(p.threads[1]))
 	if p.thread.ID != 9 {
