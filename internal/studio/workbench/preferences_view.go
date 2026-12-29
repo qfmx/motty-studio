@@ -34,10 +34,7 @@ func (d *settingsDialog) layer() settings.Values {
 func (d *settingsDialog) load(scope string) {
 	d.scope = scope
 	d.warning = ""
-	current := settings.Config{User: d.user}.Effective("")
-	if scope != "" {
-		maps.Copy(current, d.project)
-	}
+	current := settings.Config{User: d.user, Projects: map[string]settings.Values{d.root: d.project}}.Effective(scope)
 	d.inputs = make(map[string]*string, len(current))
 	for id, value := range current {
 		d.inputs[id] = &value

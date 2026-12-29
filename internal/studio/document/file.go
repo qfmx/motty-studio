@@ -104,7 +104,8 @@ func (id Identity) Same(other Identity) bool {
 	return id.Path != "" && (id.Path == other.Path || id.info != nil && other.info != nil && os.SameFile(id.info, other.info))
 }
 
-func (v Version) Path() string { return v.path }
+func (v Version) Path() string   { return v.path }
+func (v Version) ReadOnly() bool { return v.info != nil && v.info.Mode().Perm()&0o222 == 0 }
 
 type Opened struct {
 	Version Version

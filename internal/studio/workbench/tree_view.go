@@ -50,7 +50,7 @@ func (t *projectTree) content(i int) {
 	}
 }
 
-func treeButton(name string, icon gfx.Icon, disabled bool) bool {
+func toolIconButton(name string, icon gfx.Icon, disabled bool) bool {
 	return ui.Button(name).Icon(icon).IconOnly().Size(26, 26).Ghost().Disabled(disabled).Tooltip(name).Clicked()
 }
 
@@ -59,13 +59,13 @@ func (w *Workbench) projectFiles() {
 	busy := w.files.busy || w.files.batch != nil
 	ui.Row().Height(34).PadX(6).Items(ui.Center).Children(func() {
 		ui.Text("Project").Bold().FontSize(13).Grow(1)
-		if treeButton("Refresh Folder", icons.RotateCw, busy) {
+		if toolIconButton("Refresh Folder", icons.RotateCw, busy) {
 			ui.After(t.refresh)
 		}
-		if treeButton("Locate Current File", icons.LocateFixed, busy || w.doc.Path() == "") {
+		if toolIconButton("Locate Current File", icons.LocateFixed, busy || w.doc.Path() == "") {
 			ui.After(w.locateDocument)
 		}
-		if treeButton("Copy Relative Path", icons.Copy, busy) {
+		if toolIconButton("Copy Relative Path", icons.Copy, busy) {
 			path := filepath.ToSlash(t.selected().relative)
 			ui.After(func() {
 				if err := app.SetClipboardText(path); err != nil {
@@ -106,7 +106,9 @@ func (w *Workbench) projectFiles() {
 			ui.After(func() { t.toggle(n) })
 		} else if i, ok := t.view.Chosen(); ok {
 			n := t.rows[i]
-			ui.After(func() { w.chooseTreeNode(n) })
+			info, _ := ui.Canvas().ClickInfo()
+			preview := info.Clicks == 1
+			ui.After(func() { w.chooseTreeNode(n, preview) })
 		}
 	}
 	ui.Scroll().HeightPercent(25).MaxHeight(132).MinHeight(54).FillWidth().Children(func() {
@@ -116,19 +118,19 @@ func (w *Workbench) projectFiles() {
 	ui.Row().Height(32).PadX(6).Items(ui.Center).Children(func() {
 		if s.Trusted() {
 			ui.Text("Trusted · " + s.Root().Path()).FontSize(11).Grow(1).Ellipsis().EllipsisTooltip(true)
-			if treeButton("Revoke Trust", icons.Shield, busy) {
+			if toolIconButton("Revoke Trust", icons.Shield, busy) {
 				ui.After(func() { w.changeTrust(false) })
 			}
 		} else {
 			ui.Text("Restricted · " + s.Root().Path()).FontSize(11).Grow(1).Ellipsis().EllipsisTooltip(true)
-			if treeButton("Trust Folder…", icons.Lock, busy) {
+			if toolIconButton("Trust Folder…", icons.Lock, busy) {
 				w.folder.trustPrompt = true
 			}
 		}
-		if treeButton("Switch Folder", icons.FolderInput, busy) {
+		if toolIconButton("Switch Folder", icons.FolderInput, busy) {
 			w.command("openFolder")
 		}
-		if treeButton("Close Project", icons.X, busy) {
+		if toolIconButton("Close Project", icons.X, busy) {
 			w.command("closeProject")
 		}
 	})

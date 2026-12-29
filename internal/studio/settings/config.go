@@ -50,6 +50,11 @@ var Commands = []Command{
 	{"saveAll", "Save All", ""},
 	{"closeFile", "Close File", "Ctrl+W"},
 	{"closeAll", "Close All", ""},
+	{"keepTab", "Keep Open", ""},
+	{"closeOthers", "Close Other Tabs", ""},
+	{"reopenTab", "Reopen Closed Tab", "Ctrl+Shift+T"},
+	{"tabBack", "Go Back in Tab History", ""},
+	{"tabForward", "Go Forward in Tab History", ""},
 	{"toggleProject", "Toggle Project", "Ctrl+B"},
 	{"toggleTools", "Toggle Tools", "Ctrl+J"},
 	{"focusProject", "Focus Project", "Ctrl+1"},
@@ -77,6 +82,18 @@ func (c Config) Effective(root string) Values {
 	maps.Copy(out, c.User)
 	if root != "" {
 		maps.Copy(out, c.Projects[root])
+	}
+	// An existing profile may have assigned the new shortcut before tabs
+	// existed. Honor that binding rather than rejecting the whole profile.
+	_, user := c.User["reopenTab"]
+	_, project := c.Projects[root]["reopenTab"]
+	if !user && !project {
+		for _, cmd := range Commands {
+			if cmd.ID != "reopenTab" && out[cmd.ID] == out["reopenTab"] {
+				out["reopenTab"] = ""
+				break
+			}
+		}
 	}
 	return out
 }

@@ -42,9 +42,6 @@ func (w *Workbench) fileMenu() {
 func (w *Workbench) documentList() {
 	line()
 	ui.Text("Open Documents").FontSize(12).Bold()
-	if w.language.service != nil {
-		ui.Text("LSP: active file only").FontSize(11).Muted()
-	}
 	for _, e := range w.entries {
 		ui.KeyInt(e.docID)
 		name := e.doc.Name()

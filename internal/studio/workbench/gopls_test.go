@@ -131,6 +131,15 @@ func TestGoplsWorkspace(t *testing.T) {
 	if state := d.Snapshot().Editor; state == nil || state.Selection[1] != len("package lib\ntype ") {
 		t.Fatalf("cross-file definition selected the wrong location: %+v", state)
 	}
+	if w.tabs.preview != 0 || len(w.entries) != 3 {
+		t.Fatal("definition target should have its own permanent tab")
+	}
+	requireHit(t, d, "Tab target.go")
+	click(t, d, "Back")
+	if w.doc != sourceDoc || !w.doc.Dirty() {
+		t.Fatal("navigation back lost original edits")
+	}
+	assertFocus(t, d, "Go source")
 }
 
 func waitLanguage(t *testing.T, d *app.Driver, reason string, ready func() bool, service *lsp.Service) {

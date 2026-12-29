@@ -93,13 +93,12 @@ func (w *Workbench) advanceBatch() {
 }
 
 func (w *Workbench) closeDocuments(all bool) {
-	items := []*openDocument{w.openDocument}
-	prompt := "Close document?"
-	if all {
-		items = slices.Clone(w.entries)
-		prompt = "Close all documents?"
+	if !all {
+		w.closeTab(w.openDocument)
+		return
 	}
-	w.beginBatch(prompt, items, func() { w.removeDocuments(items) })
+	items := slices.Clone(w.entries)
+	w.beginBatch("Close all documents?", items, func() { w.removeDocuments(items) })
 }
 
 // RequestClose is shared by the native close button and macOS Quit.
@@ -127,6 +126,7 @@ func (w *Workbench) reload(e *openDocument) {
 				}
 				w.stopDebug()
 				w.points.discard(path)
+				w.tabs.forget(e, false)
 				w.nextID++
 				next := &openDocument{docID: w.nextID, doc: editor.Open(opened)}
 				w.entries[slices.Index(w.entries, e)] = next

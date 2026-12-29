@@ -2,9 +2,9 @@
 
 | 文档信息 | 内容 |
 | --- | --- |
-| 文档版本 | V1.3，2026-12-29 |
+| 文档版本 | V1.4，2026-12-29 |
 | 文档类型 | 产品规划、技术架构与开发实施方案 |
-| 项目状态 | M1 开发中；[ST-015 项目会话](motty-studio-development.zh-CN.md#st-015)、[ST-016 设置与最近项目](motty-studio-development.zh-CN.md#st-016)、[ST-017 文档表与保存队列](motty-studio-development.zh-CN.md#st-017)、[ST-018 项目树](motty-studio-development.zh-CN.md#st-018) 已实现并通过无头测试 |
+| 项目状态 | M1 开发中；[ST-015 项目会话](motty-studio-development.zh-CN.md#st-015)、[ST-016 设置与最近项目](motty-studio-development.zh-CN.md#st-016)、[ST-017 文档表与保存队列](motty-studio-development.zh-CN.md#st-017)、[ST-018 项目树](motty-studio-development.zh-CN.md#st-018)、[ST-019 多标签](motty-studio-development.zh-CN.md#st-019) 已实现并通过无头测试 |
 | 评估基线 | Motty v0.5.5 `283281b3`，Studio `bd4394d8`，见 [ST-014](motty-studio-st-014-review.zh-CN.md) |
 | 项目名称 | Motty Studio（暂定） |
 | 技术栈 | Go + Viva，语言服务采用 LSP，调试采用 DAP |
@@ -605,4 +605,4 @@ M0 采用四个工作包。估算单位为开发人日，已包含各任务的�
 | M2-A · v0.4.0 | ST-029～035 | Go 模块和工具环境一致，完成导航、格式化、构建、运行、测试和失败定位 |
 | M2-B · v0.5.0 | ST-036～039 | 跨文件与单测调试、Git 状态和差异、真实 Motty 工程及故障恢复通过 |
 
-**执行入口：[Go 日常开发版实施细则](motty-studio-go-development-plan.zh-CN.md)**。逐项列出前置任务、改造位置、正常与失败路径、验证样例和发布条件。ST-015 已用临时项目验证切换、取消、权限和旧任务隔离。ST-016 已接入分层设置、命令搜索和最近项目。ST-017 已接入文档表、视图分离、异步保存和批量关闭。ST-018 项目树已复用项目会话和文档表。下一项 ST-019 在已有文档实例上实现多标签、预览和排序。
+**执行入口：[Go 日常开发版实施细则](motty-studio-go-development-plan.zh-CN.md)**。逐项列出前置任务、改造位置、正常与失败路径、验证样例和发布条件。ST-015 已用临时项目验证切换、取消、权限和旧任务隔离。ST-016 已接入分层设置、命令搜索和最近项目。ST-017 已接入文档表、视图分离、异步保存和批量关闭。ST-018 项目树已复用项目会话和文档表。ST-019 已接入多标签、预览、排序和切换历史。下一项 ST-020 将语言同步从当前文档扩展到多份打开的文档。

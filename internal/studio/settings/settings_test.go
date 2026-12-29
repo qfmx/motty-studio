@@ -104,3 +104,17 @@ func TestFileDrainsLatestOnClose(t *testing.T) {
 		t.Fatal(err, got)
 	}
 }
+
+func TestST019ExistingReopenChord(t *testing.T) {
+	root := t.TempDir()
+	cfg := Config{}.With(root, Values{"saveAll": "Ctrl+Shift+T"})
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Effective(root)["reopenTab"] != "" || cfg.Effective("")["reopenTab"] != "Ctrl+Shift+T" {
+		t.Fatal("default displaced existing project shortcut")
+	}
+	if err := cfg.With("", Values{"reopenTab": "Ctrl+Shift+T"}).Validate(); err == nil {
+		t.Fatal("accepted explicit conflict")
+	}
+}

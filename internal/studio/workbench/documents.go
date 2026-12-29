@@ -14,6 +14,8 @@ import (
 // never a second copy of a document. IDs survive focus changes, not reopen.
 type documentTable struct {
 	*openDocument
+	tabs               *tabStrip
+	previewRequest     bool
 	entries            []*openDocument
 	generation, nextID int
 	lookup             windowJob[identityResult]
@@ -25,6 +27,7 @@ type documentTable struct {
 
 type openDocument struct {
 	docID          int
+	displaySet     bool
 	doc            *editor.Editor
 	writes         saveQueue
 	untitledPoints breakpointFile
@@ -58,6 +61,8 @@ func (w *Workbench) resetDocuments(view *editor.Editor) {
 	w.generation++
 	w.entries = nil
 	w.openDocument = w.add(view)
+	w.tabs = &tabStrip{}
+	w.tabs.visit(w.docID)
 	w.focusNext = editorPane
 	w.observeSource()
 }
@@ -68,6 +73,7 @@ func (w *Workbench) selectDocument(e *openDocument) {
 	}
 	w.cancelOpen()
 	if e == w.openDocument {
+		w.tabs.seen = 0
 		w.focusNext = editorPane
 		return
 	}
@@ -88,6 +94,7 @@ func (w *Workbench) activate(e *openDocument) {
 		w.points.put(breakpointFile{})
 	}
 	w.openDocument = e
+	w.tabs.visit(e.docID)
 	w.doc.Activate()
 	if w.doc.Path() == "" {
 		w.points.put(e.untitledPoints)
@@ -98,34 +105,6 @@ func (w *Workbench) activate(e *openDocument) {
 	if w.debug.cancel != nil && !w.debug.stopping {
 		w.showFrame()
 	}
-}
-
-// Closing the active source may select a file outside the paused debug
-// scope. Ask before removing anything, just as for an explicit navigation.
-func (w *Workbench) removeDocuments(items []*openDocument) {
-	var remaining []*openDocument
-	if len(items) != len(w.entries) {
-		remaining = slices.DeleteFunc(slices.Clone(w.entries), func(e *openDocument) bool { return e == w.openDocument })
-	}
-	var path string
-	var stamp document.Stamp
-	if len(remaining) > 0 {
-		next := remaining[len(remaining)-1].doc
-		path, stamp = next.Path(), next.DiskStamp()
-	}
-	w.switchDebugSource(path, stamp, func() {
-		for _, e := range items {
-			if e.doc.Path() != "" || w.openDocument == e {
-				w.points.discard(e.doc.Path())
-			}
-		}
-		w.entries = remaining
-		if len(w.entries) == 0 {
-			w.add(editor.NewUntitled())
-		}
-		w.activate(w.entries[len(w.entries)-1])
-		w.files.status = "Documents closed"
-	})
 }
 
 func (w *Workbench) newDocument() {
@@ -148,6 +127,7 @@ func (t *documentTable) cancelOpen() {
 	t.lookup.stop()
 	t.reading.stop()
 	t.requested = ""
+	t.previewRequest = false
 	t.loading = document.Identity{}
 }
 
@@ -163,6 +143,7 @@ func (w *Workbench) OpenPath(path string) {
 		w.files.status = err.Error()
 		return
 	}
+	w.previewRequest = false
 	if w.requested == absolute {
 		return
 	}
@@ -188,7 +169,7 @@ func (w *Workbench) wakeOpen() {
 		id := result.id
 		if e := w.find(id); e != nil {
 			w.cancelOpen()
-			w.showDocument(e, 0)
+			w.showDocument(e, 0, false)
 			return
 		}
 		if !id.Same(w.loading) {
@@ -201,6 +182,7 @@ func (w *Workbench) wakeOpen() {
 		}
 	}
 	if result, ok := w.reading.poll(); ok {
+		result.preview = w.previewRequest
 		w.cancelOpen()
 		if result.err != nil {
 			w.files.status = "Opening failed: " + result.err.Error()
@@ -213,7 +195,7 @@ func (w *Workbench) wakeOpen() {
 func (w *Workbench) applyOpened(result fileResult) {
 	v := result.opened.Version
 	if e := w.find(v.Identity()); e != nil {
-		w.showDocument(e, result.offset)
+		w.showDocument(e, result.offset, result.preview)
 		return
 	}
 	if w.destinationTaken(v.Path()) {
@@ -221,15 +203,21 @@ func (w *Workbench) applyOpened(result fileResult) {
 		return
 	}
 	w.switchDebugSource(v.Path(), v.Stamp(), func() {
-		w.revealDocument(w.add(editor.Open(*result.opened)), result.offset)
+		w.revealDocument(w.addTab(*result.opened, result.preview), result.offset)
 	})
 }
 
-func (w *Workbench) showDocument(e *openDocument, offset int) {
-	w.switchDebugSource(e.doc.Path(), e.doc.DiskStamp(), func() { w.revealDocument(e, offset) })
+func (w *Workbench) showDocument(e *openDocument, offset int, preview bool) {
+	w.switchDebugSource(e.doc.Path(), e.doc.DiskStamp(), func() {
+		if !preview {
+			w.tabs.keep(e)
+		}
+		w.revealDocument(e, offset)
+	})
 }
 
 func (w *Workbench) revealDocument(e *openDocument, offset int) {
+	w.tabs.closed = slices.DeleteFunc(w.tabs.closed, func(path string) bool { return sameFilePath(path, e.doc.Path()) })
 	w.activate(e)
 	if offset > 0 {
 		source, _ := w.doc.SourceSnapshot()

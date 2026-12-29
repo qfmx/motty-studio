@@ -117,6 +117,7 @@ func (w *Workbench) save(e *openDocument, asNew bool) bool {
 }
 
 func (w *Workbench) startSave(e *openDocument, request saveRequest) {
+	w.tabs.keep(e)
 	q := &e.writes
 	q.failure = nil
 	q.sequence++

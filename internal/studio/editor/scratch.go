@@ -29,11 +29,17 @@ func (s *Editor) View(focus, busy bool) {
 	s.colors = editorColors(theme)
 	s.snapshot.ReadOnly = busy
 	ui.Row().Height(38).PadX(12).Gap(8).Items(ui.Center).Background(theme.Card).Children(func() {
-		name := s.name
+		name := s.Path()
+		if name == "" {
+			name = s.name
+		}
 		if s.Dirty() {
 			name += " *"
 		}
-		ui.Text(name).FontSize(13).Bold().Ellipsis()
+		ui.Text(name).FontSize(12).MinWidth(0).Ellipsis().EllipsisTooltip(true)
+		if s.Base().ReadOnly() {
+			ui.Text("Read-only on disk").FontSize(11).Muted()
+		}
 		if s.IsGo() && s.Large() {
 			ui.Text("Large file · syntax and LSP paused").FontSize(11).Muted().Ellipsis().EllipsisTooltip(true)
 		} else if s.Path() == "" {

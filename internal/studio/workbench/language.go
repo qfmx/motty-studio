@@ -76,6 +76,9 @@ func (w *Workbench) observeSource() {
 		if w.doc.Composing() {
 			return
 		}
+		if w.doc.Dirty() {
+			w.tabs.keep(w.openDocument)
+		}
 		// Consume the edit journal before stopDebug resets the gutter bindings.
 		w.trackBreakpointEdits()
 		w.debugSourceChanged()

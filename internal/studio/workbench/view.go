@@ -55,6 +55,7 @@ func (w *Workbench) editorView() {
 	ui.Key("editor")
 	id := ui.ID()
 	ui.Column().Grow(1).HitWith(id, "Editor area", gfx.HitOptions{Role: gfx.RoleGroup, SkipFocus: true}).Children(func() {
+		w.tabBar()
 		focus := w.focusNext == editorPane
 		if focus {
 			w.focusNext = 0
@@ -136,6 +137,9 @@ func (w *Workbench) statusBar() {
 			ui.Text(mode + " · " + s.Root().Name()).FontSize(11).Bold().Ellipsis().EllipsisTooltip(true)
 		} else if status == "" {
 			status = "No active project"
+		}
+		if w.language.service != nil {
+			ui.Text("LSP: active file only").FontSize(11).Muted()
 		}
 		ui.Text(status).Grow(1).FontSize(11).Muted().Ellipsis().EllipsisTooltip(true)
 		if err := w.bpDisk.err(); err != nil {

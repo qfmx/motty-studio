@@ -290,7 +290,7 @@ go test -tags dev ./internal/studio/document -count=1
 
 在 **File → Open Folder…** 选择项目。左侧 **Project** 面板自动列出根目录的第一层，目录排在文件前，同类按名称排序。未打开项目时仍显示欢迎页。项目树下方是独立滚动的 **Open Documents**，底部保留授权、切换和关闭项目入口。可将鼠标停在图标上查看操作名称。
 
-- **浏览**：单击目录展开或收起。`Ctrl+1` 将焦点放到树中，`↑`、`↓` 移动，`→` 展开或进入子项，`←` 收起或返回父目录，`Home` / `End` 跳到首尾。单击文件或按 `Enter` 打开，复用 ST-017 的文档实例、草稿及撤销历史。`Ctrl+2` 返回编辑区。
+- **浏览**：单击目录展开或收起。`Ctrl+1` 将焦点放到树中，`↑`、`↓` 移动，`→` 展开或进入子项，`←` 收起或返回父目录，`Home` / `End` 跳到首尾。单击文件[预览](#st-019)，双击或按 `Enter` 保留标签，复用 ST-017 的文档实例、草稿及撤销历史。`Ctrl+2` 返回编辑区。
 - **Refresh Folder**：重新读取选中目录；选中文件时刷新其父目录。刷新会收起下级目录，不会替换已经打开的正文。外部文件变化自动监听属于 ST-021。
 - **Locate Current File**：按当前文件的项目相对路径逐层展开，滚动到目标行。未命名草稿不可定位，项目外文件不展开。**Copy Relative Path** 复制选中项相对项目根的路径，以 `/` 分隔，根目录为 `.`。
 - **取消与重试**：目录显示 `Loading…` 时收起即可取消；权限不足或目录失效会显示 `Retry`，查看状态栏原因，修复后再次展开。切换项目或收起父目录会取消相关读取，迟到结果不能重新展开节点。
@@ -306,4 +306,24 @@ go test -tags dev ./internal/studio/workspace ./internal/studio/workbench -run '
 $env:STUDIO_TEST_TREE_10K = '1'
 go test -tags dev ./internal/studio/workbench -run '^TestST018RealDirectory10K$' -count=1 -timeout 180s -v
 Remove-Item Env:STUDIO_TEST_TREE_10K
+```
+
+<a id="st-019"></a>
+
+## ST-019 多标签编辑
+
+- **预览与保留**：单击项目树中的文件，眼睛图标和斜体标题标识预览标签。每个窗口最多有一个预览。下一次单击其他新文件时，读取成功才替换旧预览。编辑、保存、拖动、双击标签或选择 **Tab Actions → Keep Open** 都会保留它，撤销到保存点也不会恢复为预览。双击树中的文件、按 `Enter`、`Ctrl+O` 或 `F12` 跨文件跳转会打开或复用普通标签。已有普通标签不会变回预览。
+- **切换与排序**：单击标签或从 **Open Documents** 切换，标签和左侧列表共用文档顺序。拖到目标标签上调整位置，`Esc` 取消。标签栏放不下时可横向滚动或使用 `Shift` 加滚轮。左右箭头 **Back / Forward** 按访问历史切换，重排不改变历史，关闭的实例会从历史移除。最多保留 128 条访问记录。
+- **同名文件与状态**：同名文件追加可区分的上级目录，悬停显示完整路径。实心圆表示有修改，时钟表示正在保存，警告图标表示保存失败。每份文档独立保留选区、滚动位置、折叠、临时缩放和撤销历史。磁盘只读文件可编辑后另存。当前仍只有一个可见编辑区；启用语言服务时，状态栏的 `LSP: active file only` 表示只同步当前文件，多文档同步见 ST-020。
+- **关闭与重开**：标签上的 `×` 可直接关闭非活动标签，`Ctrl+W` 关闭当前标签。右侧 `…` 打开 **Tab Actions**，可关闭其他标签或全部标签。未保存确认、保存失败和冲突处理沿用 ST-017。`Ctrl+Shift+T` 或 **Reopen Closed Tab** 从磁盘重开最近关闭的文件并分配新实例。若旧设置已占用该快捷键，优先保留原绑定。重开记录只保留最近 32 个已命名文件的路径，不保留放弃的修改、未命名草稿或被替换的预览；切换项目或退出后清空。
+
+**验收与复现**：[Viva 无头标签测试](../internal/studio/workbench/tabs_test.go)覆盖预览读取失败、读取期间编辑、双击固定、拖动与取消、同名文件的独立选区和滚动、后台标签保存、关闭冲突、重开和最小窗口。另用[真实 gopls](../internal/studio/workbench/gopls_test.go)检查从脏文档跳转到新标签并返回。未做原生桌面人工复验。
+
+```powershell
+go test -tags dev ./internal/studio/settings ./internal/studio/workbench -run '^TestST019' -count=1 -v
+# 三轮各打开并关闭 100 个文件，另测真实 F12 跳转（需安装受支持的 gopls）
+$env:STUDIO_TEST_TABS_100 = '1'
+$env:STUDIO_TEST_GOPLS = (Get-Command gopls -CommandType Application).Source
+go test -tags dev ./internal/studio/workbench -run '^Test(ST019HundredTabs|GoplsWorkspace)$' -count=1 -timeout 180s -v
+Remove-Item Env:STUDIO_TEST_TABS_100
 ```

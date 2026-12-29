@@ -26,12 +26,13 @@ type fileState struct {
 }
 
 type fileResult struct {
-	verb   string
-	err    error
-	opened *document.Opened
-	offset int // optional caret location after opening
-	diff   *codeeditor.Diff
-	after  func()
+	preview bool
+	verb    string
+	err     error
+	opened  *document.Opened
+	offset  int // optional caret location after opening
+	diff    *codeeditor.Diff
+	after   func()
 }
 
 func (w *Workbench) runFile(verb string, do func() fileResult) {

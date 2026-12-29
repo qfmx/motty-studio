@@ -90,10 +90,19 @@ func (w *Workbench) applyPreferences() {
 		p.bindings[cmd.ID] = binding{chord, chord.Name(), chord.Label()}
 	}
 	w.RefreshTheme()
+	for _, e := range w.entries {
+		e.displaySet = false
+	}
 	w.applyEditorPreferences()
 }
 
 func (w *Workbench) applyEditorPreferences() {
+	// Re-activating a tab must not reset its temporary zoom or reveal its
+	// caret at the expense of the user’s saved scroll position.
+	if w.displaySet {
+		return
+	}
+	w.displaySet = true
 	v := w.prefs.effective
 	size, _ := strconv.Atoi(v["fontSize"])
 	width, _ := strconv.Atoi(v["tabWidth"])
@@ -115,6 +124,16 @@ func (w *Workbench) commandEnabled(id string) bool {
 		return false
 	}
 	switch id {
+	case "keepTab":
+		return !w.files.busy && w.tabs.preview == w.docID
+	case "closeOthers":
+		return !w.files.busy && len(w.entries) > 1
+	case "reopenTab":
+		return !w.files.busy && len(w.tabs.closed) > 0
+	case "tabBack":
+		return !w.files.busy && w.tabs.current > 0
+	case "tabForward":
+		return !w.files.busy && w.tabs.current+1 < len(w.tabs.history)
 	case "closeProject":
 		return !w.files.busy && w.folder.current != nil
 	case "toggleProject", "toggleTools", "focusProject", "focusEditor", "focusTools":
@@ -152,6 +171,16 @@ func (w *Workbench) command(id string) {
 		ui.After(w.saveAll)
 	case "closeFile", "closeAll":
 		ui.After(func() { w.closeDocuments(id == "closeAll") })
+	case "keepTab":
+		ui.After(func() { w.tabs.keep(w.openDocument); w.focusNext = editorPane })
+	case "closeOthers":
+		ui.After(w.closeOtherTabs)
+	case "reopenTab":
+		ui.After(w.reopenTab)
+	case "tabBack":
+		ui.After(func() { w.navigateTab(-1) })
+	case "tabForward":
+		ui.After(func() { w.navigateTab(1) })
 	case "openFolder":
 		ui.After(w.chooseFolder)
 	case "closeProject":

@@ -242,7 +242,7 @@ func (w *Workbench) continueLocate() {
 	w.files.status = "Located " + n.relative
 }
 
-func (w *Workbench) chooseTreeNode(n *treeNode) {
+func (w *Workbench) chooseTreeNode(n *treeNode, preview bool) {
 	t := w.folder.tree
 	t.locate = ""
 	if n.Type.IsDir() {
@@ -253,19 +253,27 @@ func (w *Workbench) chooseTreeNode(n *treeNode) {
 		w.files.status = "Links and special files are not opened from the project tree."
 		return
 	}
+	w.openTreePath(n.relative, preview)
+}
+
+func (w *Workbench) openTreePath(rel string, preview bool) {
 	// Use the ST-017 open mailbox and registry. A tree row only has a relative
 	// name; unlike a native file picker it never grants access outside the root.
-	root, rel := w.folder.current.Root(), n.relative
+	root := w.folder.current.Root()
 	path := filepath.Join(root.Path(), rel)
 	if w.requested == path {
+		if !preview {
+			w.previewRequest = false
+		}
 		return
 	}
 	w.cancelOpen()
 	if e := w.find(document.Identity{Path: path}); e != nil {
-		w.showDocument(e, 0)
+		w.showDocument(e, 0, preview)
 		return
 	}
 	w.requested = path
+	w.previewRequest = preview
 	w.files.status = "Opening…"
 	startWindowJob(&w.reading, w.files.wake, func(context.Context) fileResult {
 		pinned, err := root.Pin(rel)
