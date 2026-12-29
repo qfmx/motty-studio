@@ -9,6 +9,7 @@ import (
 	"github.com/vivaui/viva/keymap"
 	"github.com/vivaui/viva/ui"
 	"motty/internal/studio/dap"
+	"motty/internal/workbench/icons"
 )
 
 const (
@@ -144,9 +145,28 @@ func (w *Workbench) debugView() {
 					}
 				}
 				ui.Key(action.label)
-				button := ui.Button(action.label).Small().Outline().Disabled(!w.debugEnabled(action.command))
+				button := ui.Button(action.label).Small().Ghost().Disabled(!w.debugEnabled(action.command))
+				switch action.command {
+				case debugStartAction:
+					button = button.Icon(icons.Bug).Color(ui.PageTheme().Success)
+				case debugStopAction:
+					button = button.Icon(icons.CircleStop).Color(ui.PageTheme().Danger)
+				case dap.Continue:
+					button = button.Icon(icons.Play).Color(ui.PageTheme().Success)
+				case dap.Pause:
+					button = button.Icon(icons.Pause)
+				case dap.StepIn:
+					button = button.Icon(icons.ArrowDown)
+				case dap.StepOut:
+					button = button.Icon(icons.ArrowUp)
+				case dap.Next:
+					button = button.Icon(icons.ArrowRight)
+				}
+				if ui.PageBounds().Width < 1200 && d.cancel != nil {
+					button = button.IconOnly().Size(26, 26).Tooltip(action.label)
+				}
 				if chord, ok := keymap.Parse(action.mods, action.key); ok {
-					button.Tooltip(chord.Label())
+					button.Tooltip(action.label + "  " + chord.Label())
 				}
 				if button.Clicked() {
 					ui.After(func() { w.runDebugAction(action.command) })

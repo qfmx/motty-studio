@@ -49,6 +49,9 @@ func (w *Workbench) runFile(verb string, do func() fileResult) {
 
 // Wake applies available worker results on the window thread without waiting.
 func (w *Workbench) Wake() {
+	if items, ok := w.structure.job.poll(); ok {
+		w.structure.items = items
+	}
 	w.wakeSaves()
 	w.wakeFolder()
 	w.wakeTree()

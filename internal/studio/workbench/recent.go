@@ -10,6 +10,7 @@ import (
 	"github.com/vivaui/viva/ui"
 	"motty/internal/studio/settings"
 	"motty/internal/studio/workspace"
+	"motty/internal/workbench/icons"
 )
 
 func (w *Workbench) saveHistory(history settings.History) {
@@ -71,7 +72,7 @@ func (w *Workbench) recentList(manage bool) {
 					if p.unavailable[path] {
 						name += " · Unavailable"
 					}
-					if ui.Button(name).Small().Ghost().Grow(1).Tooltip(path).Disabled(w.files.busy).Clicked() {
+					if ui.Button(name).Icon(icons.FolderSolid).Small().TextStart().Ghost().Grow(1).Tooltip(path).Disabled(w.files.busy).Clicked() {
 						p.recentOpen = false
 						ui.After(func() { w.OpenProject(path) })
 					}

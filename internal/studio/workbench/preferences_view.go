@@ -8,6 +8,7 @@ import (
 
 	"github.com/vivaui/viva/ui"
 	"motty/internal/studio/settings"
+	"motty/internal/workbench/icons"
 )
 
 type settingsDialog struct {
@@ -92,7 +93,7 @@ func (w *Workbench) preferenceDialogs() {
 	d := &p.dialog
 	ui.Modal(&d.open, "Settings", ui.ModalSpec{Width: 660}, func() {
 		ui.Row().Gap(8).Height(32).Items(ui.Center).Children(func() {
-			ui.TextField(&d.query, "Search settings", "Search settings and shortcuts").Grow(1).Height(30)
+			ui.TextField(&d.query, "Search settings", "Search settings and shortcuts").Icon(icons.Search).Grow(1).Height(30)
 			if d.root != "" {
 				if ui.Button("User").Small().Disabled(d.scope == "").Clicked() {
 					d.load("")
@@ -171,7 +172,7 @@ func (w *Workbench) preferenceDialogs() {
 	})
 	w.recentDialog()
 	ui.Modal(&p.paletteOpen, "Search Commands", ui.ModalSpec{Width: 540}, func() {
-		ui.TextField(&p.commandQuery, "Find command", "Type a command name").FillWidth()
+		ui.TextField(&p.commandQuery, "Find command", "Type a command name").Icon(icons.Search).FillWidth()
 		query := strings.ToLower(strings.TrimSpace(p.commandQuery))
 		ui.Scroll().Height(min(340, ui.PageBounds().Height-190)).FillWidth().Children(func() {
 			ui.Column().FillWidth().Children(func() {
@@ -183,7 +184,11 @@ func (w *Workbench) preferenceDialogs() {
 					found = true
 					ui.Key(cmd.ID)
 					ui.Row().Gap(8).Items(ui.Center).Children(func() {
-						if ui.Button(cmd.Label).Small().Ghost().Grow(1).Disabled(!w.commandEnabled(cmd.ID)).Clicked() {
+						button := ui.Button(cmd.Label).Small().Ghost().TextStart().Grow(1).Disabled(!w.commandEnabled(cmd.ID))
+						if icon, ok := commandIcons[cmd.ID]; ok {
+							button = button.Icon(icon)
+						}
+						if button.Clicked() {
 							p.paletteOpen = false
 							w.command(cmd.ID)
 						}

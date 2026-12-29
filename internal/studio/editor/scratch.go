@@ -25,47 +25,18 @@ func main() {
 // View adds the editor header and the actual text control to the current page.
 // A focus request goes to the text control, not the pane surrounding it.
 func (s *Editor) View(focus, busy bool) {
-	theme := ui.PageTheme()
-	s.colors = editorColors(theme)
-	s.snapshot.ReadOnly = busy
-	ui.Row().Height(38).PadX(12).Gap(8).Items(ui.Center).Background(theme.Card).Children(func() {
-		name := s.Path()
-		if name == "" {
-			name = s.name
-		}
-		if s.Dirty() {
-			name += " *"
-		}
-		ui.Text(name).FontSize(12).MinWidth(0).Ellipsis().EllipsisTooltip(true)
-		if s.Base().ReadOnly() {
-			ui.Text("Read-only on disk").FontSize(11).Muted()
-		}
-		if s.IsGo() && s.Large() {
-			ui.Text("Large file · syntax and LSP paused").FontSize(11).Muted().Ellipsis().EllipsisTooltip(true)
-		} else if s.Path() == "" {
-			ui.Text("Not saved to disk").FontSize(11).Muted()
-		}
-		ui.Spacer().Grow(1)
-		if ui.Button("A−").Small().Ghost().Tooltip("Decrease editor font size").Disabled(s.snapshot.FontSize <= minFontSize).Clicked() {
-			s.zoom(-2)
-			focus = true
-		}
-		if ui.Button("A+").Small().Ghost().Tooltip("Increase editor font size").Disabled(s.snapshot.FontSize >= maxFontSize).Clicked() {
-			s.zoom(2)
-			focus = true
-		}
-		if ui.Button("Undo").Small().Ghost().Disabled(busy || !s.buffer.CanUndo()).Clicked() {
-			s.buffer.Undo()
-			s.sourceChanged()
-			focus = true
-		}
-		if ui.Button("Redo").Small().Ghost().Disabled(busy || !s.buffer.CanRedo()).Clicked() {
-			s.buffer.Redo()
-			s.sourceChanged()
+	ui.Row().Height(34).PadX(10).Items(ui.Center).Children(func() {
+		ui.Text(s.name).Grow(1).Ellipsis()
+		if s.Actions(busy) {
 			focus = true
 		}
 	})
-	ui.Row().Height(1).Background(theme.Border)
+	s.Source(focus, busy)
+}
+
+func (s *Editor) Source(focus, busy bool) {
+	s.colors = editorColors(ui.PageTheme())
+	s.snapshot.ReadOnly = busy
 	ui.Key("source")
 	label := "Document text"
 	if s.snapshot.Language == "go" {

@@ -19,11 +19,12 @@ func (w *Workbench) treeContent(i int) {
 	t := w.folder.tree
 	n := t.rows[i]
 	theme := ui.PageTheme()
-	ink, symbol := theme.Foreground, theme.MutedForeground
-	icon := icons.File
+	ink := theme.Foreground
+	icon, symbol := fileGlyph(n.Name)
 	suffix := ""
 	switch {
 	case n.Type.IsDir():
+		symbol = theme.MutedForeground
 		icon = icons.FolderSolid
 		if n.expanded {
 			icon = icons.FolderOpen
@@ -40,12 +41,12 @@ func (w *Workbench) treeContent(i int) {
 		icon, ink, suffix = icons.Link, theme.MutedForeground, "Skipped"
 	}
 	if t.view.Selected() == i {
-		ink, symbol = theme.AccentForeground, theme.AccentForeground
+		ink = theme.AccentForeground
 	}
 	if !n.Type.IsDir() {
-		ui.Spacer().Width(14).Shrink(0)
+		ui.Row().Width(16).Shrink(0)
 	}
-	ui.Icon(icon).Size(14, 14).Shrink(0).Color(symbol)
+	ui.Icon(icon).Size(16, 16).Shrink(0).Color(symbol)
 	name := ui.Text(n.Name).FontSize(12).Color(ink).Grow(1).MinWidth(0).Ellipsis().EllipsisTooltip(true).LabelFor(t.view.RowID(i))
 	ui.ContextMenu(name, func(items *ui.MenuItems) { w.nodeActions(items, n) })
 	if suffix != "" {
@@ -60,8 +61,9 @@ func toolIconButton(name string, icon gfx.Icon, disabled bool) bool {
 func (w *Workbench) projectFiles() {
 	t, s := w.folder.tree, w.folder.current
 	busy := w.files.busy || w.files.batch != nil
-	ui.Row().Height(34).PadX(6).Items(ui.Center).Children(func() {
+	ui.Row().Height(35).PadX(5).Items(ui.Center).Children(func() {
 		w.operationMenu(busy)
+		ui.Row().Grow(1).Basis(0).MinWidth(0)
 		if toolIconButton("Refresh Folder", icons.RotateCw, busy) {
 			ui.After(t.refresh)
 		}
@@ -128,18 +130,21 @@ func (w *Workbench) projectFiles() {
 			ui.After(func() { w.chooseTreeNode(n, preview) })
 		}
 	}
-	ui.Scroll().HeightPercent(25).MaxHeight(132).MinHeight(54).FillWidth().Children(func() {
-		ui.Column().FillWidth().PadX(8).Gap(4).Children(w.documentList)
-	})
+	if ui.PageBounds().Height >= 500 {
+		ui.Scroll().HeightPercent(25).MaxHeight(132).MinHeight(54).FillWidth().Children(func() {
+			ui.Column().FillWidth().PadX(7).Gap(1).Children(w.documentList)
+		})
+	}
 	line()
-	ui.Row().Height(32).PadX(6).Items(ui.Center).Children(func() {
+	ui.Row().Height(31).PadX(8).Gap(3).Items(ui.Center).Children(func() {
 		if s.Trusted() {
-			ui.Text("Trusted · " + s.Root().Path()).FontSize(11).Grow(1).Ellipsis().EllipsisTooltip(true)
+			ui.Icon(icons.Shield).Size(14, 14).Color(ui.PageTheme().Success)
+			ui.Text("Trusted").FontSize(11).Grow(1)
 			if toolIconButton("Revoke Trust", icons.Shield, busy) {
 				ui.After(func() { w.changeTrust(false) })
 			}
 		} else {
-			ui.Text("Restricted · " + s.Root().Path()).FontSize(11).Grow(1).Ellipsis().EllipsisTooltip(true)
+			ui.Text("Restricted").FontSize(11).Muted().Grow(1).MinWidth(0).Ellipsis()
 			if toolIconButton("Trust Folder…", icons.Lock, busy) {
 				w.folder.trustPrompt = true
 			}

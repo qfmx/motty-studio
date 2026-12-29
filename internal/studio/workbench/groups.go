@@ -6,14 +6,18 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"motty/internal/studio/editor"
+	"motty/internal/workbench/icons"
 )
 
 // entries remains the only document registry (saves, LSP, breakpoints).
 // The two groups own views and ordering, never copies of those documents.
 type editorGroup struct {
-	order   []*openDocument
-	views   map[*openDocument]*editor.Editor
-	current *openDocument
+	menu     bool
+	order    []*openDocument
+	views    map[*openDocument]*editor.Editor
+	current  *openDocument
+	seen     int
+	viewport float32
 }
 
 type editorGroups struct {
@@ -249,6 +253,10 @@ func (w *Workbench) splitView() {
 	gs := w.groups
 	clear(gs.hits)
 	titles := w.tabTitles()
+	titleOf := make(map[*openDocument]tabTitle, len(titles))
+	for i, e := range w.entries {
+		titleOf[e] = titles[i]
+	}
 	for side := range 2 {
 		g := &gs.panes[side]
 		ui.KeyInt(side)
@@ -260,30 +268,33 @@ func (w *Workbench) splitView() {
 		}
 		box.Children(func() {
 			ui.Row().Height(34).Items(ui.Center).Children(func() {
-				ui.Scroll().Sideways().Grow(1).MinWidth(0).Height(34).Children(func() {
-					ui.Row().Children(func() {
-						for _, e := range g.order {
-							ui.KeyInt(e.docID)
-							title := titles[slices.Index(w.entries, e)].label
-							if e.doc.Dirty() {
-								title += " •"
+				if ui.PageBounds().Width < 830 {
+					w.compactTabs(gs, side, titleOf)
+				} else {
+					area := ui.Scroll().Sideways().Grow(1).Basis(0).MinWidth(0).Height(34)
+					scroll := area.ScrollState()
+					var total float32
+					for _, e := range g.order {
+						title := titleOf[e]
+						if g.current == e && (g.seen != e.docID || g.viewport != scroll.ViewportWidth) {
+							if total < scroll.OffsetX || scroll.ViewportWidth < title.width*1.5 {
+								scroll.ScrollToX(total)
+							} else if total+title.width > scroll.OffsetX+scroll.ViewportWidth {
+								scroll.ScrollToX(min(total, total+title.width-scroll.ViewportWidth))
 							}
-							button := ui.Button(title).Small().Tooltip(e.label())
-							if g.current != e {
-								button = button.Ghost()
-							}
-							gs.hits[button.N().ID] = groupHit{side, e}
-							button.DragSource(&gs.drag).DropTarget(&gs.drag, nil, w.dropView)
-							if button.Clicked() {
-								ui.After(func() { w.focusGroup(side, e) })
-							}
-							if ui.Button("×").Small().Ghost().Tooltip("Close view").Clicked() {
-								ui.After(func() { w.closeView(side, e) })
-							}
+							g.seen, g.viewport = e.docID, scroll.ViewportWidth
 						}
+						total += title.width
+					}
+					area.Children(func() {
+						ui.Row().Width(total).Height(34).Children(func() {
+							for _, e := range g.order {
+								w.groupTab(gs, side, e, titleOf[e])
+							}
+						})
 					})
-				})
-				if ui.Button("⇄").Small().Ghost().Tooltip("Move to other group").Clicked() {
+				}
+				if ui.Button("Move to other group").Icon(icons.ArrowRightLeft).IconOnly().Size(26, 26).Ghost().Tooltip("Move to other group").Clicked() {
 					ui.After(func() {
 						w.focusGroup(side, g.current)
 						if w.openDocument == g.current {
@@ -291,7 +302,7 @@ func (w *Workbench) splitView() {
 						}
 					})
 				}
-				if ui.Button("⊟").Small().Ghost().Tooltip("Merge groups").Clicked() {
+				if ui.Button("Merge groups").Icon(icons.PanelLeft).IconOnly().Size(26, 26).Ghost().Tooltip("Merge groups").Clicked() {
 					ui.After(w.mergeGroups)
 				}
 			})
@@ -307,10 +318,84 @@ func (w *Workbench) splitView() {
 				v.OnActivate = func() { w.focusGroup(side, e) }
 			}
 			ui.KeyInt(e.docID)
-			ui.Column().Grow(1).Children(func() { v.View(focus, !active || w.files.busy) })
+			line()
+			ui.Column().Grow(1).MinHeight(0).Children(func() { w.editorSource(v, focus, !active || w.files.busy) })
 		})
 		if side == 0 {
 			ui.Splitter(&gs.divider).Mins(145, 145).Label("Resize editors")
 		}
 	}
+}
+
+// At minimum width a group has room for one label, not a clipped strip.
+func (w *Workbench) compactTabs(gs *editorGroups, side int, titles map[*openDocument]tabTitle) {
+	g := &gs.panes[side]
+	e := g.current
+	ui.Key("group-tabs")
+	id := ui.ID()
+	b := ui.Row().Height(30).PadX(5).Gap(4).Items(ui.Center).Grow(1).MinWidth(0).Basis(0).HitWith(id, "Choose tab: "+e.label(), gfx.HitOptions{Role: gfx.RoleButton}).Radius(5).Hover(ui.Look{}.Background(ui.PageTheme().Hover))
+	if gs.side == side {
+		b.Background(ui.PageTheme().Accent)
+	}
+	b.Children(func() {
+		w.tabSymbol(e, false, ui.PageTheme().MutedForeground)
+		ui.Text(titles[e].label).FontSize(12).MinWidth(0).Grow(1).Ellipsis()
+		ui.Icon(icons.ChevronDown).Size(12, 12)
+	})
+	if b.Clicked() {
+		g.menu = !g.menu
+	}
+	ui.Menu(b, &g.menu, func(m *ui.MenuItems) {
+		for _, entry := range g.order {
+			icon, _ := fileGlyph(entry.doc.Name())
+			if m.Item(titles[entry].label).Icon(icon).Checked(entry == e).Clicked() {
+				ui.After(func() { w.focusGroup(side, entry) })
+			}
+		}
+		m.Separator()
+		if m.Item("Close view").Icon(icons.X).Disabled(!w.commandEnabled("closeFile")).Clicked() {
+			ui.After(func() { w.closeView(side, e) })
+		}
+	})
+}
+
+func (w *Workbench) groupTab(gs *editorGroups, side int, e *openDocument, title tabTitle) {
+	t := ui.PageTheme()
+	current := gs.panes[side].current == e
+	bg, ink := t.Card, t.MutedForeground
+	ui.KeyInt(e.docID)
+	id := ui.ID()
+	gs.hits[id] = groupHit{side, e}
+	if current {
+		ink = t.Foreground
+		bg = t.Muted
+		if gs.side == side {
+			bg, ink = t.Accent, t.AccentForeground
+		}
+	}
+	if gs.drag.Target() == id {
+		bg = t.Hover
+	}
+	locked := !w.commandEnabled("closeFile")
+	box := ui.Column().Width(title.width).Height(34).Shrink(0).HitWith(id, "Tab "+title.label, gfx.HitOptions{Role: gfx.RoleTab, Selected: current, Disabled: locked, SkipFocus: true}).Background(bg).Tooltip(e.label())
+	if !locked {
+		box.DragSource(&gs.drag).DropTarget(&gs.drag, nil, w.dropView)
+	}
+	if box.Clicked() {
+		ui.After(func() { w.focusGroup(side, e) })
+	}
+	box.Children(func() {
+		mark := bg
+		if current && gs.side == side {
+			mark = accent()
+		}
+		ui.Row().Height(2).Background(mark)
+		ui.Row().Height(32).PadX(6).Gap(4).Items(ui.Center).Children(func() {
+			w.tabSymbol(e, false, ink)
+			ui.Text(title.label).FontSize(12).Color(ink).Grow(1).MinWidth(0).Ellipsis()
+			if ui.Button("Close view").Icon(icons.X).IconOnly().Size(21, 21).Ghost().Tooltip("Close view").Disabled(locked).Clicked() {
+				ui.After(func() { w.closeView(side, e) })
+			}
+		})
+	})
 }

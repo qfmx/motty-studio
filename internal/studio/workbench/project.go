@@ -255,6 +255,7 @@ func (w *Workbench) changeTrust(trusted bool) {
 
 // ShutdownProject is called after the window loop, including abnormal exit.
 func (w *Workbench) ShutdownProject() {
+	w.structure.job.stop()
 	w.search.stop()
 	if w.discovery.cancel != nil {
 		w.discovery.cancel()

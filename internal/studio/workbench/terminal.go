@@ -18,6 +18,7 @@ import (
 	"motty/internal/localshell"
 	"motty/internal/term"
 	"motty/internal/termsize"
+	"motty/internal/workbench/icons"
 )
 
 type terminals struct {
@@ -311,13 +312,13 @@ func (c *console) draw(d *ui.DrawContext) {
 func (w *Workbench) terminalView() {
 	p := &w.consoles
 	trusted := w.folder.current != nil && w.folder.current.Trusted() && !w.files.busy
-	ui.Row().Height(32).Items(ui.Center).Gap(4).Children(func() {
+	ui.Row().Height(34).PadX(8).Items(ui.Center).Gap(4).Children(func() {
 		kinds := []string{"PowerShell", "CMD"}
 		if runtime.GOOS != "windows" {
 			kinds = []string{"Shell"}
 		}
 		for _, kind := range kinds {
-			if ui.Button("+ " + kind).Small().Disabled(!trusted).Clicked() {
+			if ui.Button("+ " + kind).Icon(icons.SquareTerminal).Small().Ghost().Disabled(!trusted).Clicked() {
 				ui.After(func() { w.newConsole(kind, ".") })
 			}
 		}
@@ -333,8 +334,12 @@ func (w *Workbench) terminalView() {
 			})
 		})
 		if c := p.active; c != nil {
-			for _, action := range []string{"Copy", "Paste", "A−", "A+", "Close"} {
-				if ui.Button(action).Small().Ghost().Clicked() {
+			for _, a := range []struct {
+				label string
+				icon  gfx.Icon
+			}{{"Copy", icons.Copy}, {"Paste", icons.ClipboardPaste}, {"A−", icons.Minus}, {"A+", icons.Plus}, {"Close", icons.X}} {
+				action := a.label
+				if toolIconButton("Terminal "+action, a.icon, false) {
 					p.focus = true
 					switch action {
 					case "Copy":
@@ -363,7 +368,13 @@ func (w *Workbench) terminalView() {
 		if !trusted {
 			label = "Open and trust a project to start a terminal."
 		}
-		ui.Text(label).Muted()
+		ui.Row().Grow(1).Center().Gap(10).Children(func() {
+			ui.Icon(icons.SquareTerminal).Size(20, 20).Color(ui.PageTheme().MutedForeground)
+			ui.Text(label).FontSize(13).Muted()
+			if w.folder.current != nil && !trusted && ui.Button("Trust project…").Icon(icons.Shield).Small().Outline().Disabled(w.files.busy).Clicked() {
+				w.folder.trustPrompt = true
+			}
+		})
 		return
 	}
 	if c.status != "" {

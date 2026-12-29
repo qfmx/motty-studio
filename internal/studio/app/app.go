@@ -84,9 +84,14 @@ func RunWithTools(path string, language *lsp.Config, debugger *delve.Config, pat
 		stopAppearance := app.WatchSystemAppearance(func() { window.RefreshTheme(); invalidator.Invalidate() })
 		_, err := desktop.OpenWindow(application, app.Config{
 			Title:          ProductName,
+			WindowMode:     app.WindowCustomTitlebar,
+			TitlebarHeight: workbench.TitlebarHeight,
+			WindowControls: func() app.WindowControlsStyle {
+				return app.WindowControlsStyle{Foreground: window.Theme().Foreground, Hover: window.Theme().Hover}
+			},
 			Class:          profileName,
-			Width:          1080,
-			Height:         680,
+			Width:          1250,
+			Height:         780,
 			MinWidth:       workbench.MinWidth,
 			MinHeight:      workbench.MinHeight,
 			Invalidator:    invalidator,

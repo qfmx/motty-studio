@@ -99,7 +99,19 @@ func (s *Editor) drawSource(d *ui.DrawContext) {
 
 	s.gutter = gfx.Rect{}
 	before := len(canvas.HitTexts())
-	s.code.Paint(canvas, *theme, d.Rect, snapshot)
+	// Blend the editor into its pane instead of drawing a second input box.
+	surface := *theme
+	surface.Input = theme.Background
+	surface.Ring = theme.Background
+	surface.Metrics.RadiusControl = 0
+	if theme.Background.Red < .5 {
+		surface.Foreground = gfx.RGB24(0xbcbec4)
+		surface.MutedForeground = gfx.RGB24(0x7a8290)
+	}
+	s.code.Paint(canvas, surface, d.Rect, snapshot)
+	if snapshot.Value == "" && !composing {
+		s.drawEmptyHints(d)
+	}
 	if p := s.restoreScroll; p != nil {
 		s.restoreScroll = nil
 		s.code.SetScrollX(p.X)

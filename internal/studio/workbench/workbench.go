@@ -1,13 +1,14 @@
 package workbench
 
 import (
+	"time"
+
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"motty/internal/studio/document"
 	"motty/internal/studio/editor"
 	"motty/internal/studio/settings"
 	"motty/internal/studio/workspace"
-	"time"
 )
 
 const (
@@ -52,6 +53,8 @@ func toolWithID(id string) tool {
 
 // Workbench owns the document registry and the focused editor on the window thread.
 type Workbench struct {
+	menus       menuState
+	structure   structureState
 	explicit    settings.Values
 	discovery   toolDiscovery
 	consoles    terminals
@@ -118,6 +121,7 @@ func (w *Workbench) Layout() Layout {
 }
 
 func (w *Workbench) View() {
+	w.updateStructure()
 	w.snapshotDrafts(time.Now())
 	if w.monitoring {
 		w.watchDisk()
@@ -126,30 +130,45 @@ func (w *Workbench) View() {
 	if !w.terminalFocused() {
 		w.debugShortcuts()
 	}
-	ui.Column().Fill().Children(func() {
+	ui.Column().Fill().Background(ui.PageTheme().Muted).Children(func() {
 		w.toolbar()
 		w.findView()
-		ui.Key("workspace")
-		ui.Column().Grow(1).Children(func() {
-			ui.Key("upper")
-			upper := ui.Row()
-			if w.layout.ToolsHidden {
-				upper.Grow(1)
-			} else {
-				upper.Height(w.main.Pos)
-			}
-			upper.Children(func() {
-				if !w.layout.ProjectHidden {
-					w.projectView()
-					ui.Splitter(&w.project).Mins(projectMinWidth, editorMinWidth).
-						Maxs(projectMaxWidth, 0).Label("Resize project panel")
+		ui.Row().Grow(1).Basis(0).MinHeight(0).Children(func() {
+			w.leftRail()
+			ui.Key("workspace")
+			ui.Column().Grow(1).Basis(0).MinWidth(0).Children(func() {
+				ui.Key("upper")
+				upper := ui.Row()
+				if w.layout.ToolsHidden {
+					upper.Grow(1)
+				} else {
+					upper.Height(w.main.Pos)
 				}
-				w.editorView()
+				upper.Children(func() {
+					if !w.layout.ProjectHidden {
+						w.projectView()
+						ui.Splitter(&w.project).Mins(projectMinWidth, editorMinWidth).
+							Maxs(projectMaxWidth, 0).Label("Resize project panel")
+					}
+					ui.Row().Grow(1).Basis(0).MinWidth(0).Children(func() {
+						ui.Row().Grow(1).Basis(0).MinWidth(0).Clip().Radius(8).Background(ui.PageTheme().Background).Children(w.editorView)
+						if id := w.inspectorID(); id != "" {
+							w.inspectorView(id)
+						}
+					})
+				})
+				if !w.layout.ToolsHidden {
+					// While debugging, reserve the control strip, scope header and at
+					// least two variable rows. Don't overwrite the normal split ratio.
+					minimum := float32(toolsMinHeight)
+					if w.active.id == "debug" && w.debug.config != nil {
+						minimum = 178
+					}
+					ui.Splitter(&w.main).Mins(mainMinHeight, minimum).Label("Resize tool window")
+					w.toolsView()
+				}
 			})
-			if !w.layout.ToolsHidden {
-				ui.Splitter(&w.main).Mins(mainMinHeight, toolsMinHeight).Label("Resize tool window")
-				w.toolsView()
-			}
+			w.rightRail()
 		})
 		w.statusBar()
 	})

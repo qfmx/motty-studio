@@ -18,17 +18,22 @@ const (
 	keyword
 	literal
 	number
+	function
+	builtin
 	comment
 )
 
 type syntaxColors [comment + 1]gfx.Color
 
 func editorColors(theme *gfx.Theme) syntaxColors {
-	colors := syntaxColors{comment: theme.MutedForeground}
+	colors := syntaxColors{comment: theme.MutedForeground, function: gfx.RGB24(0x2156ac), builtin: gfx.RGB24(0x7935a8)}
 	if theme.Background.Red >= 0.5 {
 		colors[keyword], colors[literal], colors[number] = gfx.RGB(117, 45, 145), gfx.RGB(0, 105, 78), gfx.RGB(142, 74, 0)
 	} else {
-		colors[keyword], colors[literal], colors[number] = gfx.RGB(215, 161, 250), gfx.RGB(131, 210, 171), gfx.RGB(246, 184, 114)
+		colors[keyword], colors[literal], colors[number] = gfx.RGB24(0xcf8e6d), gfx.RGB24(0x6aab73), gfx.RGB24(0x2aacb8)
+		colors[comment] = gfx.RGB24(0x8b909b)
+		colors[function] = gfx.RGB24(0x56a8f5)
+		colors[builtin] = gfx.RGB24(0xc69ddf)
 	}
 	return colors
 }
@@ -75,6 +80,16 @@ func (h *goHighlighter) update(value string) {
 			kind = literal
 		case tok == token.INT || tok == token.FLOAT || tok == token.IMAG:
 			kind = number
+		case tok == token.IDENT:
+			end := file.Offset(pos) + len(lit)
+			if end < len(value) && value[end] == '(' {
+				kind = function
+			} else {
+				switch lit {
+				case "string", "int", "bool", "byte", "error", "rune", "nil", "true", "false", "any", "float64", "uint", "int64":
+					kind = builtin
+				}
+			}
 		case tok == token.COMMENT:
 			kind = comment
 		}

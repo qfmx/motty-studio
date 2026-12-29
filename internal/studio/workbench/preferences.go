@@ -65,7 +65,9 @@ func (w *Workbench) projectPath() string {
 func (w *Workbench) Theme() *ui.Theme { return &w.prefs.theme }
 func (w *Workbench) RefreshTheme() {
 	mode := w.prefs.effective["theme"]
-	if mode == "Dark" || mode == "System" && app.SystemAppearance() == app.AppearanceDark {
+	if mode == "Studio" {
+		w.prefs.theme = studioTheme()
+	} else if mode == "Dark" || mode == "System" && app.SystemAppearance() == app.AppearanceDark {
 		w.prefs.theme = ui.DarkTheme()
 	} else {
 		w.prefs.theme = ui.LightTheme()

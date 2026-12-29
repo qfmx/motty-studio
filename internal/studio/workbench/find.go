@@ -10,6 +10,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"motty/internal/studio/editor"
+	"motty/internal/workbench/icons"
 )
 
 type query struct {
@@ -232,7 +233,7 @@ func (w *Workbench) findView() {
 	w.findMatches()
 	ui.Column().FillWidth().PadX(6).Children(func() {
 		ui.Row().Height(32).Gap(5).Items(ui.Center).Children(func() {
-			field := ui.TextField(&b.Pattern, "Find text", "Find").OnKey(w.findFieldKey).Grow(1).MinWidth(50).Height(28)
+			field := ui.TextField(&b.Pattern, "Find text", "Find").Icon(icons.Search).OnKey(w.findFieldKey).Grow(1).MinWidth(50).Height(28)
 			if b.focus {
 				field.RequestFocus()
 				b.focus = false
@@ -250,11 +251,15 @@ func (w *Workbench) findView() {
 				name  string
 				delta int
 			}{{"↑", -1}, {"↓", 1}} {
-				if ui.Button(a.name).Small().Clicked() {
+				icon := icons.ChevronDown
+				if a.delta < 0 {
+					icon = icons.ChevronUp
+				}
+				if toolIconButton(a.name, icon, len(b.matches) == 0) {
 					w.findStep(a.delta)
 				}
 			}
-			if ui.Button("×").Small().Clicked() || ui.Shortcut(0, "escape") {
+			if toolIconButton("Close find", icons.X, false) || ui.Shortcut(0, "escape") {
 				b.open = false
 				w.focusNext = editorPane
 			}

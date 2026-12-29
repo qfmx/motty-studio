@@ -121,7 +121,7 @@ func TestST016ProjectThemeAndCommandSearch(t *testing.T) {
 	click(t, d, "Font size")
 	click(t, d, "12")
 	click(t, d, "Apply")
-	if *w.Theme() != ui.DarkTheme() || w.prefs.effective["fontSize"] != "12" || w.prefs.config.Effective("")["theme"] != "System" {
+	if *w.Theme() != ui.DarkTheme() || w.prefs.effective["fontSize"] != "12" || w.prefs.config.Effective("")["theme"] != "Studio" {
 		t.Fatal(w.prefs.effective, w.prefs.dialog.warning)
 	}
 	if w.doc != doc || w.doc.Text() != "// unsaved\n" || !w.doc.Dirty() {
@@ -130,7 +130,7 @@ func TestST016ProjectThemeAndCommandSearch(t *testing.T) {
 	click(t, d, "Close Project")
 	click(t, d, "Discard")
 	waitFile(t, w, d)
-	if w.prefs.effective["theme"] != "System" {
+	if w.prefs.effective["theme"] != "Studio" {
 		t.Fatal("project settings leaked")
 	}
 	pickFolder(t, w, d, "Open Folder", dir)

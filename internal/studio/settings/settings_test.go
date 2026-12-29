@@ -64,7 +64,7 @@ func TestFilePreservesInvalidOrChangedConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 		file, cfg := Open(path, Config{Version: Version}, nil)
-		if file.Err() == nil || cfg.Effective("")["theme"] != "System" {
+		if file.Err() == nil || cfg.Effective("")["theme"] != "Studio" {
 			t.Fatal("invalid settings not handled", bad)
 		}
 		file.Save(cfg)

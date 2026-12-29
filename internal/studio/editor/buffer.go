@@ -31,6 +31,7 @@ type Document struct {
 }
 
 type Editor struct {
+	EmptyHints []EmptyHint
 	*Document
 	selection     text.Range
 	restoreScroll *Position

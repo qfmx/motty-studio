@@ -137,6 +137,9 @@ func (w *Workbench) tabBar() {
 			items.WidthRange(240, 240)
 			for _, action := range []struct{ id, label string }{{"find", "Find"}, {"replace", "Replace"}, {"search", "Project Search"}, {"quick", "Quick Open"}, {"split", "Open in Other Group"}, {"moveView", "Move to Other Group"}, {"keepTab", "Keep Open"}, {"closeOthers", "Close Other Tabs"}, {"closeAll", "Close All Tabs"}, {"reopenTab", "Reopen Closed Tab"}} {
 				item := items.Item(action.label).Disabled(!w.commandEnabled(action.id))
+				if icon, ok := commandIcons[action.id]; ok {
+					item = item.Icon(icon)
+				}
 				if chord, ok := w.prefs.bindings[action.id]; ok {
 					item = item.Keys(chord.Modifiers, chord.name)
 				}
@@ -157,7 +160,7 @@ func (w *Workbench) tabView(e *openDocument, title tabTitle, locked bool) {
 	t.hits[id] = e.docID
 	bg, ink := theme.Card, theme.MutedForeground
 	if active {
-		bg, ink = theme.Background, theme.Foreground
+		bg, ink = theme.Accent, theme.AccentForeground
 	} else if ui.Canvas().Hovered() == id {
 		bg = theme.Hover
 	}
@@ -182,24 +185,13 @@ func (w *Workbench) tabView(e *openDocument, title tabTitle, locked bool) {
 		})
 	}
 	box.Children(func() {
-		accent := bg
+		mark := bg
 		if active || t.drag.Target() == id {
-			accent = theme.Primary
+			mark = accent()
 		}
-		ui.Row().Height(2).Background(accent)
+		ui.Row().Height(2).Background(mark)
 		ui.Row().Height(32).Items(ui.Center).PadX(6).Gap(4).Children(func() {
-			switch {
-			case e.writes.failure != nil:
-				ui.Icon(icons.CircleAlert).Size(14, 14).Color(theme.Danger)
-			case e.writes.done != nil:
-				ui.Icon(icons.FileClock).Size(14, 14).Color(ink)
-			case e.doc.Dirty():
-				ui.Text("●").FontSize(11).Color(theme.Primary)
-			case preview:
-				ui.Icon(icons.Eye).Size(14, 14).Color(ink)
-			default:
-				ui.Icon(icons.File).Size(14, 14).Color(ink)
-			}
+			w.tabSymbol(e, preview, ink)
 			label := ui.Text(title.label).FontSize(12).Grow(1).MinWidth(0).Ellipsis().Color(ink)
 			if preview {
 				label.Italic()
@@ -209,4 +201,21 @@ func (w *Workbench) tabView(e *openDocument, title tabTitle, locked bool) {
 			}
 		})
 	})
+}
+
+func (w *Workbench) tabSymbol(e *openDocument, preview bool, ink gfx.Color) {
+	theme := ui.PageTheme()
+	switch {
+	case e.writes.failure != nil:
+		ui.Icon(icons.CircleAlert).Size(14, 14).Color(theme.Danger)
+	case e.writes.done != nil:
+		ui.Icon(icons.FileClock).Size(14, 14).Color(ink)
+	case e.doc.Dirty():
+		ui.Text("●").FontSize(11).Color(theme.Primary)
+	case preview:
+		ui.Icon(icons.Eye).Size(14, 14).Color(ink)
+	default:
+		symbol, color := fileGlyph(e.doc.Name())
+		ui.Icon(symbol).Size(18, 18).Color(color)
+	}
 }

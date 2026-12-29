@@ -7,18 +7,10 @@ import (
 )
 
 func (w *Workbench) fileButtons() {
-	busy := w.files.busy
-	if ui.Button("New").Small().Ghost().Tooltip(w.commandLabel("new")).Disabled(busy).Clicked() {
-		w.command("new")
-	}
-	if ui.Button("Open").Small().Ghost().Tooltip(w.commandLabel("open")).Disabled(busy).Clicked() {
-		w.command("open")
-	}
-	if ui.Button("Save").Small().Ghost().Tooltip(w.commandLabel("save")).Disabled(busy).Clicked() {
-		w.command("save")
-	}
-	if ui.Button("Save As").Small().Ghost().Tooltip(w.commandLabel("saveAs")).Disabled(busy).Clicked() {
-		w.command("saveAs")
+	for _, a := range []struct{ id, name string }{{"new", "New"}, {"open", "Open"}, {"save", "Save"}, {"saveAs", "Save As"}} {
+		if chromeButton(a.name, commandIcons[a.id], a.name+"  "+w.commandLabel(a.id), 28, false, !w.commandEnabled(a.id)) {
+			w.command(a.id)
+		}
 	}
 }
 

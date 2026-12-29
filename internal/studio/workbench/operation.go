@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"motty/internal/studio/workspace"
+	"motty/internal/workbench/icons"
 )
 
 type operationDialog struct {
@@ -21,7 +23,13 @@ func (w *Workbench) operationMenu(busy bool) {
 	d := &w.fileOp
 	t := w.folder.tree
 	n := t.selected()
-	button := ui.Button("Project…").Small().Width(60).Ghost().Disabled(busy || w.saving())
+	ui.Key("project-actions")
+	id := ui.ID()
+	button := ui.Row().Width(76).Shrink(0).Height(27).PadX(4).Gap(5).Items(ui.Center).Radius(5).HitWith(id, "Project…", gfx.HitOptions{Role: gfx.RoleButton, Disabled: busy || w.saving()}).Hover(ui.Look{}.Background(ui.PageTheme().Hover)).Tooltip("Project actions")
+	button.Children(func() {
+		ui.Text("Project").Bold().FontSize(13)
+		ui.Icon(icons.ChevronDown).Size(12, 12).Color(ui.PageTheme().MutedForeground)
+	})
 	if button.Clicked() {
 		d.menu = !d.menu
 	}

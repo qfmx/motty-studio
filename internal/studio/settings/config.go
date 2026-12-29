@@ -22,7 +22,7 @@ var GoTools = []string{"go", "gopls", "dlv"}
 
 var Options = []Option{
 	{"snapshots", "Draft snapshots", []string{"On", "Off"}, "On"},
-	{"theme", "Theme", []string{"System", "Light", "Dark"}, "System"},
+	{"theme", "Theme", []string{"Studio", "System", "Light", "Dark"}, "Studio"},
 	{"fontSize", "Font size", sizes(10, 26), "14"},
 	{"tabWidth", "Tab width", sizes(1, 8), "4"},
 	{"indentGuides", "Indent guides", []string{"On", "Off"}, "On"},

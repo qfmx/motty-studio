@@ -11,6 +11,7 @@ import (
 	"github.com/vivaui/viva/ui"
 	"motty/internal/studio/document"
 	"motty/internal/studio/workspace"
+	"motty/internal/workbench/icons"
 )
 
 type projectQuery struct {
@@ -366,7 +367,7 @@ func (w *Workbench) searchView() {
 	}
 	ui.Modal(&s.open, title, ui.ModalSpec{Width: 760}, func() {
 		before := s.projectQuery
-		field := ui.TextField(&s.Pattern, title, "Search…").FillWidth().OnKey(func(e gfx.KeyEvent) gfx.EventResult {
+		field := ui.TextField(&s.Pattern, title, "Search…").Icon(icons.Search).FillWidth().OnKey(func(e gfx.KeyEvent) gfx.EventResult {
 			if len(s.hits) == 0 || e.Release {
 				return gfx.EventResult{}
 			}
@@ -418,7 +419,8 @@ func (w *Workbench) searchView() {
 				if !s.Quick {
 					label = fmt.Sprintf("%s:%d   %s", label, h.line, h.context)
 				}
-				if ui.Button(label).Small().Ghost().FillWidth().Tooltip(h.path).Clicked() {
+				icon, _ := fileGlyph(h.path)
+				if ui.Button(label).Icon(icon).TextStart().Small().Ghost().FillWidth().Tooltip(h.path).Clicked() {
 					s.open = false
 					ui.After(func() { w.openHit(h) })
 				}

@@ -227,7 +227,8 @@ func TestST018VirtualTree(t *testing.T) {
 	requireHit(t, d, items[count-1].Name)
 	for _, label := range []string{"Refresh Folder", "Locate Current File", "Copy Relative Path", "Switch Folder", "Close Project"} {
 		h := requireHit(t, d, label)
-		if h.Bounds.X+h.Bounds.Width > requireHit(t, d, "Project panel").Bounds.Width {
+		panel := requireHit(t, d, "Project panel").Bounds
+		if h.Bounds.X < panel.X || h.Bounds.X+h.Bounds.Width > panel.X+panel.Width {
 			t.Fatal("clipped at minimum width", label)
 		}
 	}
