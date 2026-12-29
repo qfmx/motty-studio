@@ -1,6 +1,6 @@
 # Motty Studio · Go 日常开发版实施细则
 
-2026-12-29 · Windows 11 x64 首发 · **[ST-015](motty-studio-development.zh-CN.md#st-015)、[ST-016](motty-studio-development.zh-CN.md#st-016)、[ST-017](motty-studio-development.zh-CN.md#st-017)、[ST-018](motty-studio-development.zh-CN.md#st-018)、[ST-019](motty-studio-development.zh-CN.md#st-019) 已实现并通过无头测试，原生选择器及系统主题切换待复验；ST-020～039 待开发**
+2026-12-29 · Windows 11 x64 首发 · **[ST-015](motty-studio-development.zh-CN.md#st-015)、[ST-016](motty-studio-development.zh-CN.md#st-016)、[ST-017](motty-studio-development.zh-CN.md#st-017)、[ST-018](motty-studio-development.zh-CN.md#st-018)、[ST-019](motty-studio-development.zh-CN.md#st-019)、[ST-020](motty-studio-development.zh-CN.md#st-020) 已实现并通过无头测试，原生选择器及系统主题切换待复验；[ST-021～027](motty-studio-development.zh-CN.md#st-021) 已接入工作台，原生桌面与故障注入尚未全部验收；下一项 ST-028，ST-029～039 待开发**
 
 [总方案与 12 项需求](motty-studio-development-plan.zh-CN.md#go-daily) · [现有功能及启动参数](motty-studio-development.zh-CN.md) · [M0 证据与限制](motty-studio-st-014-review.zh-CN.md)
 
@@ -19,7 +19,7 @@
 | [Workbench](../internal/studio/workbench/workbench.go) 通过[会话文档表](../internal/studio/workbench/documents.go)选择活动实例 | 项目树、标签和编辑器组复用文档表；工具栏只查询当前焦点，不拥有文档 | 异步保存 A 时切到 B，结果仍归 A；关闭重开同一路径不复用旧实例 |
 | [Editor](../internal/studio/editor/buffer.go) 按文档共享文本和撤销栈，视图轮流接管选区和输入 | 扩展到两个同时可见的视图 | 同文档双栏只保存一次；选区、滚动和折叠各自独立，IME 只交给当前视图 |
 | [磁盘保存](../internal/studio/document/draft.go) 通过 `Draft` 与 `Version` 校验，由[保存队列](../internal/studio/workbench/save.go)按实例和修订结算 | 文件操作和分栏复用写入队列 | 保存第 8 版期间编辑到第 9 版，第 9 版仍显示未保存；同一文件写入串行 |
-| [LSP 同步](../internal/studio/lsp/sync.go) 换文档即关闭旧 URI | 一条工作区连接维护多份同步状态；[语言绑定](../internal/studio/workbench/language.go)按实例投递 | 切标签只换焦点，不发 `didClose`；相同 URI 两个视图只发一次 `didOpen` |
+| [LSP 同步](../internal/studio/lsp/sync.go) 通过[文档表](../internal/studio/lsp/overlays.go)按 URI 管理同步状态 | 同一工作区共用一条语言连接；[语言绑定](../internal/studio/workbench/language.go)按实例投递 | 切标签只换焦点，不发 `didClose`；相同 URI 两个视图只发一次 `didOpen` |
 | [调试入口](../internal/studio/workbench/debug.go) 从活动文档取路径和断点 | 启动目标来自配置；断点属于项目源码，暂停位置属于当前会话 | 在调试范围内浏览已保存源码不停止调试；切栈帧不能在同名文件画错执行行 |
 | [工具进程](../internal/studio/toolprocess/process.go) 采用协议标准流并丢弃 stderr | 复用进程树归属和回收逻辑，为构建与运行增加独立输出管道 | 不改变 LSP/DAP 协议流，不把运行输出送进 Studio 日志，终端另走 PTY |
 
@@ -60,7 +60,7 @@
 | [ST-017 文档表与保存队列](#st-017) | 015 | A 文档注册、B 文档与视图分离、C 异步保存、D 批量保存与关闭 | 同一文件复用正文，保存结果归属正确；写入失败或取消关闭不丢草稿 |
 | [ST-018 项目树](motty-studio-development.zh-CN.md#st-018) | 015、017 | 左侧按需加载、目录优先排序、虚拟滚动、键盘展开、刷新、定位当前文件、复制相对路径 | 含 1 万个条目的目录可取消；折叠后迟到结果不强制展开；无权限节点可重试，联接循环不会递归 |
 | [ST-019 多标签](motty-studio-development.zh-CN.md#st-019) | 017、018 | 单击预览，编辑或双击固定；拖动排序、关闭其他、重开已关闭、区分同名文件、切换历史 | 两个 `main.go` 的撤销、选区和滚动独立；脏预览不会被下一次单击替换；F12 打开新标签而不要求关闭来源 |
-| ST-020 多文档语言同步 | 017、019 | 改造 `lsp.Service`、同步队列和 Problems 聚合；现阶段可沿用显式配置的 gopls | A 中未保存的新声明能在 B 补全和跳转；切换、重启、乱序、同时保存、关闭重开后不串诊断；100 标签不启动 100 个服务 |
+| [ST-020 多文档语言同步](motty-studio-development.zh-CN.md#st-020) | 017、019 | 改造 `lsp.Service`、同步队列和 Problems 聚合；现阶段可沿用显式配置的 gopls | A 中未保存的新声明能在 B 补全和跳转；切换、重启、乱序、同时保存、关闭重开后不串诊断；100 标签不启动 100 个服务 |
 | ST-021 文件监听 | 017、018、020 | 监听目录并合并事件，溢出重扫，失焦恢复时复核；按磁盘版本识别自身写入 | 干净文档可重新加载，脏文档给出比较、保留、重载、另存；外部删除可另存；监听失败不削弱保存校验 |
 | ST-022 文件操作 | 019、021 | 新建文件和目录、重命名、拖动移动、删除；操作前列出影响范围，成功后更新路径引用 | 同名目标不覆盖，拒绝移入自身子树；移动含脏文档的目录仍能保存到正确位置；删除取消或失败不丢文件 |
 | [ST-023 双栏与恢复](#st-023) | 016、019、020、022 | A 左右分栏、B 跨栏移动、C 同文档双视图、D 会话恢复、E 草稿快照、F 崩溃恢复 | 同文件两栏编辑立即一致，关闭一栏仍可编辑；正常重启和异常退出分别验收，不自动运行工具或覆盖磁盘 |
@@ -69,7 +69,7 @@
 
 ### 2.1 多文档迁移的过渡策略
 
-- ST-019 到 ST-020 之间，未完成多文档同步时明确标注“仅分析当前文件”。保留 M0 的安全停止规则；在 ST-036 接入前，对仍会结束调试的文件切换先提示，禁止悄悄丢掉暂停现场。
+- ST-020 在状态栏标注已同步和因大小限制而暂停的 Go 文档数量。保留 M0 的安全停止规则；在 ST-036 接入前，对仍会结束调试的文件切换先提示，禁止悄悄丢掉暂停现场。
 - ST-020 后按 URI 合并连续修改，不跨保存、关闭、重开边界合并。最后一个视图关闭才释放文档；重连以当前打开文档的最新已提交快照重建，优先活动与未保存文档。不能为节省内存静默丢掉脏文档。超预算时显示暂停分析范围。
 - 沿用 12 MiB 文档和超过 4 MiB 暂停 LSP 的边界。超限、只读与暂停分析在标签或状态栏可见。分开测量正文、撤销、布局和语言快照的占用，先优化非活动视图和快照复用，再决定是否更换文本缓冲。
 

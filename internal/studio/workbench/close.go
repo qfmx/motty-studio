@@ -3,7 +3,6 @@ package workbench
 import (
 	"slices"
 
-	"motty/internal/studio/document"
 	"motty/internal/studio/editor"
 )
 
@@ -94,6 +93,10 @@ func (w *Workbench) advanceBatch() {
 
 func (w *Workbench) closeDocuments(all bool) {
 	if !all {
+		if w.groups != nil {
+			w.closeView(w.groups.side, w.openDocument)
+			return
+		}
 		w.closeTab(w.openDocument)
 		return
 	}
@@ -106,13 +109,17 @@ func (w *Workbench) RequestClose(allow func()) {
 	w.cancelCheck()
 	w.folder.trustPrompt, w.folder.toolsPrompt = false, false
 	w.prefs.dialog.open, w.prefs.paletteOpen, w.prefs.recentOpen = false, false, false
+	w.fileOp = operationDialog{}
+	w.search.stop()
+	w.search.open = false
 	w.files.comparing = false
 	w.files.diff = nil
 	w.beginBatch("Close Studio?", w.entries, func() {
 		w.flushBreakpointChanges(func() {
-			if !w.detachBefore(allow) {
+			finish := func() { w.cleanExit = true; allow() }
+			if !w.detachBefore(finish) {
 				w.stopDebug()
-				allow()
+				finish()
 			}
 		})
 	})
@@ -122,8 +129,9 @@ func (w *Workbench) RequestClose(allow func()) {
 func (w *Workbench) reload(e *openDocument) {
 	w.beginBatch("Reload from disk?", []*openDocument{e}, func() {
 		path := e.doc.Path()
+		read := w.diskReader(path)
 		w.runFile("Reloading", func() fileResult {
-			opened, err := document.Open(path)
+			opened, err := read()
 			return fileResult{err: err, after: func() {
 				if other := w.find(opened.Version.Identity()); other != nil && other != e {
 					w.files.status = "File already open in another document"
@@ -131,11 +139,14 @@ func (w *Workbench) reload(e *openDocument) {
 				}
 				w.stopDebug()
 				w.points.discard(path)
+				w.closeSource(e)
 				w.tabs.forget(e, false)
 				w.nextID++
 				next := &openDocument{docID: w.nextID, doc: editor.Open(opened)}
 				w.entries[slices.Index(w.entries, e)] = next
+				w.reloadViews(e, next)
 				w.activate(next)
+				w.draftsChanged()
 				w.files.status = "Reloaded " + path
 			}}
 		})

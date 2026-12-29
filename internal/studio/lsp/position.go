@@ -232,17 +232,11 @@ func FilePath(uri string) (string, error) {
 	return path, nil
 }
 
-func sameURI(a, b string) bool {
-	if a == b {
-		return true
-	}
-	x, err := FilePath(a)
-	y, other := FilePath(b)
-	if err != nil || other != nil {
-		return false
-	}
+// Input paths are already canonical. Normalize server file URIs through
+// FilePath first, so escaping, localhost and drive spelling do not split a URI.
+func pathKey(path string) string {
 	if runtime.GOOS == "windows" {
-		return strings.EqualFold(x, y)
+		return strings.ToUpper(path)
 	}
-	return x == y
+	return path
 }

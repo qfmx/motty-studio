@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/vivaui/viva/text"
@@ -50,5 +51,16 @@ func TestST017PreeditIsNotCommitted(t *testing.T) {
 	}
 	if !a.buffer.CancelComposition() || a.Dirty() || a.Revision() != base.Revision() || !b.Activate() {
 		t.Fatal("cancel changed save point or revision")
+	}
+}
+
+func TestST023RestoreViewportAfterLayout(t *testing.T) {
+	e := NewUntitled()
+	e.buffer.Type(strings.Repeat("中文 abc\n", 100))
+	e.Restore(Position{Anchor: 0, Caret: 0, Y: 200})
+	driver := openEditor(t, e)
+	must(t, driver.Pump())
+	if e.Position().Y != 200 || e.restoreScroll != nil {
+		t.Fatal("viewport not restored", e.Position())
 	}
 }

@@ -22,7 +22,8 @@ func init() {
 
 func main() {
 	var config lsp.Config
-	var gopls, dlv, debugDir, debugRoot, tags string
+	var sdk, gopls, dlv, debugDir, debugRoot, tags string
+	flag.StringVar(&sdk, "go", "", "absolute path to the Go executable for a project folder")
 	var sources []string
 	flag.Func("lsp-source", "extra absolute directory for Go definition navigation only (repeatable)", func(path string) error {
 		sources = append(sources, path)
@@ -30,9 +31,9 @@ func main() {
 	})
 	flag.StringVar(&tags, "go-tags", "", "comma-separated build tags for gopls and Delve")
 	flag.StringVar(&debugRoot, "debug-root", "", "absolute trusted Go source tree containing -debug-dir (optional)")
-	flag.StringVar(&dlv, "dlv", "", "absolute path to an installed Delve (requires -debug-dir)")
+	flag.StringVar(&dlv, "dlv", "", "absolute path to an installed Delve (single-file mode requires -debug-dir)")
 	flag.StringVar(&debugDir, "debug-dir", "", "absolute path to a trusted Go main package to debug with -dlv")
-	flag.StringVar(&gopls, "gopls", "", "absolute path to an installed gopls (requires -lsp-root)")
+	flag.StringVar(&gopls, "gopls", "", "absolute path to an installed gopls (single-file mode requires -lsp-root)")
 	flag.StringVar(&config.Command, "lsp-command", "", "absolute path to a trusted local stdio language server (optional)")
 	flag.StringVar(&config.Root, "lsp-root", "", "absolute path to the trusted workspace supplied to the server")
 	flag.Func("lsp-arg", "argument passed to the language server (repeatable)", func(arg string) error {
@@ -44,6 +45,14 @@ func main() {
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+	var paths map[string]string
+	if info, err := os.Stat(flag.Arg(0)); err == nil && info.IsDir() && config.Root == "" && debugDir == "" && debugRoot == "" && tags == "" {
+		paths = map[string]string{"go": sdk, "gopls": gopls, "dlv": dlv}
+		gopls, dlv = "", ""
+	} else if sdk != "" {
+		flag.Usage()
+		os.Exit(2)
+	}
 	var language *lsp.Config
 	if gopls != "" {
 		if config.Command != "" || len(config.Args) != 0 || config.Root == "" {
@@ -93,7 +102,7 @@ func main() {
 			debugger.Env = append(debugger.Env, setting)
 		}
 	}
-	if err := studio.Run(flag.Arg(0), language, debugger); err != nil {
+	if err := studio.RunWithTools(flag.Arg(0), language, debugger, paths); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		app.ShowFatalError(studio.ProductName, err.Error())
 		os.Exit(1)

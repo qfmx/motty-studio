@@ -252,3 +252,16 @@ func (v Version) Check() error {
 	}
 	return nil
 }
+
+// Relocated preserves the original disk baseline, including its identity. A
+// concurrent external edit must still be detected on the next save.
+func (v Version) Relocated(path string) Version { v.path = path; return v }
+
+// RecoveryKey is intentionally stricter than a content fingerprint. A draft
+// must not bind to a different file merely because it has identical text.
+func (s Stamp) RecoveryKey() string {
+	if s.info == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s:%d:%s", s.Fingerprint(), s.info.ModTime().UnixNano(), fileIdentity(s.info))
+}

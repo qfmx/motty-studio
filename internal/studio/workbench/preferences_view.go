@@ -3,6 +3,7 @@ package workbench
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/vivaui/viva/ui"
@@ -73,11 +74,17 @@ func (w *Workbench) applyDraft() {
 		d.warning = err.Error()
 		return
 	}
+	oldTools := w.selectedTools()
 	d.open = false
 	p.config = candidate
 	p.configFile.Save(candidate)
 	w.applyPreferences()
+	w.draftsChanged()
 	w.files.status = "Settings applied"
+	if w.discovery.cancel != nil && !maps.Equal(oldTools, w.selectedTools()) && w.debug.cancel == nil {
+		w.detachTools()
+		w.files.status = "Go paths changed · detect and restart in Services"
+	}
 }
 
 func (w *Workbench) preferenceDialogs() {
@@ -117,6 +124,17 @@ func (w *Workbench) preferenceDialogs() {
 					}
 					found = true
 					d.setting(opt.ID, opt.Label, opt.Choices)
+					if opt.ID == "snapshots" {
+						ui.Text("Private profile / sessions / drafts · kept until saved or discarded").FontSize(11).Muted()
+					}
+				}
+				if strings.Contains("search exclude patterns", filter) {
+					d.setting("searchExclude", "Search exclusions", nil)
+					found = true
+				}
+				if strings.Contains("go tools sdk gopls dlv debugger", filter) {
+					w.toolSettings(d)
+					found = true
 				}
 				first := true
 				for _, cmd := range settings.Commands {
@@ -190,7 +208,16 @@ func (d *settingsDialog) setting(id, label string, choices []string) {
 		if choices != nil {
 			changed = ui.Select(value, choices, func(v string) string { return v }).Label(label).Small().Width(182).ListMaxHeight(184).Changed()
 		} else {
-			changed = ui.TextField(value, label+" shortcut", "Unbound").Width(182).Height(28).Changed()
+			hint := "Unbound"
+			field := label + " shortcut"
+			if slices.Contains(settings.GoTools, id) {
+				hint = "Auto · absolute path"
+				field = label
+			} else if id == "searchExclude" {
+				hint = "vendor,*.log"
+				field = label
+			}
+			changed = ui.TextField(value, field, hint).Width(182).Height(28).Changed()
 		}
 		if changed {
 			d.layer()[id] = *value

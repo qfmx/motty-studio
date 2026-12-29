@@ -156,11 +156,28 @@ func (w *Workbench) installProject(root workspace.Root) {
 	}
 	w.debug.picker.job.stop()
 	profile, wake, oldFile := w.prefs.profile, w.files.wake, w.bpDisk.file
+	if w.discovery.cancel != nil {
+		w.discovery.cancel()
+	}
+	w.discovery = toolDiscovery{}
+	if w.folder.current != nil {
+		w.explicit = nil
+	}
+	finish := w.finishSession(true)
+	w.fileOp = operationDialog{}
+	w.consoles = terminals{}
+	w.search.stop()
+	w.search = searchState{}
+	w.finder = findBar{}
+	w.stopWatch()
 	w.folder.tree.stop()
 	w.folder.tree = nil
 	w.bpDisk = breakpointStorage{}
 	old, service := w.folder.current, w.language.service
 	w.unobserveSource()
+	for _, e := range w.entries {
+		w.closeSource(e)
+	}
 	w.stopDebug()
 	debug := w.debug
 	w.folder.current = nil
@@ -186,6 +203,7 @@ func (w *Workbench) installProject(root workspace.Root) {
 		return
 	}
 	w.runFile("Changing workspace", func() fileResult {
+		finish()
 		oldFile.Close()
 		if old != nil {
 			old.Close()
@@ -195,7 +213,8 @@ func (w *Workbench) installProject(root workspace.Root) {
 			service.Close()
 		}
 		disk, points := openBreakpointStorage(profile, breakpointScope{root: root.Path()}, wake)
-		return fileResult{after: func() { w.bpDisk, w.points = disk, points; install() }}
+		session := loadSession(profile, root, wake)
+		return fileResult{after: func() { w.bpDisk, w.points = disk, points; install(); w.restoreSession(session) }}
 	})
 }
 
@@ -205,10 +224,20 @@ func (w *Workbench) changeTrust(trusted bool) {
 		return
 	}
 	apply := func() {
+		if w.detachBefore(func() { w.changeTrust(trusted) }) {
+			return
+		}
+		w.debug.picker.job.stop()
+		w.detachTools()
+		w.stopDebug()
+		debug := w.debug
+		w.debug = debugState{}
+		w.consoles = terminals{}
 		w.folder.tree.stop()
 		w.folder.tree = nil
 		w.folder.current = nil
 		w.runFile("Changing project trust", func() fileResult {
+			debug.join()
 			old.Close()
 			return fileResult{after: func() {
 				w.folder.current = workspace.New(old.Root(), trusted)
@@ -226,6 +255,16 @@ func (w *Workbench) changeTrust(trusted bool) {
 
 // ShutdownProject is called after the window loop, including abnormal exit.
 func (w *Workbench) ShutdownProject() {
+	w.search.stop()
+	if w.discovery.cancel != nil {
+		w.discovery.cancel()
+		w.CloseDebugger()
+		if w.language.service != nil {
+			w.language.service.Close()
+		}
+	}
+	w.finishSession(false)()
+	w.stopWatch()
 	w.folder.tree.stop()
 	w.bpDisk.file.Close()
 	w.cancelCheck()

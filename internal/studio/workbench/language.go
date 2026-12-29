@@ -40,38 +40,51 @@ type languageState struct {
 	service              *lsp.Service
 	completion           windowJob[completionReply]
 	definition           windowJob[definitionReply]
-	diagnostics          windowJob[diagnosticReply]
-	publication          uint64
 	completionDoc        lsp.DocumentID
 	completionGeneration uint64
-	appliedDoc           lsp.DocumentID
-	generation           uint64
+}
+
+// Diagnostic workers and cursors survive changes of keyboard focus. Only
+// closing this entry, changing its source or losing the connection ends them.
+type documentAnalysis struct {
+	id          lsp.DocumentID
+	diagnostics windowJob[diagnosticReply]
+	publication uint64
+	generation  uint64
+	paused      bool
 }
 
 // AttachLanguage installs an explicitly configured session on the window
 // thread. The application owns its lifetime. Nothing starts by default.
 func (w *Workbench) AttachLanguage(service *lsp.Service) {
 	w.unobserveSource()
-	if current := w.language.service; current != nil && current != service {
-		current.Update(lsp.Document{})
+	if w.language.service != service {
+		for _, e := range w.entries {
+			w.closeSource(e)
+		}
 	}
-	w.doc.ClearServiceDiagnostics()
 	w.language = languageState{service: service}
 	w.observeSource()
+	for _, e := range w.entries {
+		if e != w.openDocument {
+			w.syncSource(e, nil)
+		}
+	}
 }
 
 func (w *Workbench) unobserveSource() {
 	w.doc.DismissCompletion()
+	w.doc.OnFindKey = nil
 	w.doc.OnDebugKey, w.doc.OnBreakpointsChanged, w.doc.OnEditBreakpoint = nil, nil, nil
 	w.doc.OnSourceChanged, w.doc.OnCompletion, w.doc.OnCompletionDismissed, w.doc.OnDefinition, w.doc.CompletionValid = nil, nil, nil, nil, nil
 	w.language.completion.stop()
 	w.language.definition.stop()
-	w.language.diagnostics.stop()
-	w.language.appliedDoc = lsp.DocumentID{}
+	w.language.completionDoc = lsp.DocumentID{}
 }
 
 func (w *Workbench) observeSource() {
 	w.doc.OnEditBreakpoint = w.editGutterBreakpoint
+	w.doc.OnFindKey = w.findKey
 	w.doc.OnBreakpointsChanged = func() { w.captureBreakpoints(true) }
 	w.doc.OnSourceChanged = func() {
 		if w.doc.Composing() {
@@ -83,7 +96,7 @@ func (w *Workbench) observeSource() {
 		// Consume the edit journal before stopDebug resets the gutter bindings.
 		w.trackBreakpointEdits()
 		w.debugSourceChanged()
-		w.publishSource(false)
+		w.syncSource(w.openDocument, nil)
 	}
 	if w.debug.config != nil {
 		w.doc.OnDebugKey = w.debugKey
@@ -99,33 +112,59 @@ func (w *Workbench) observeSource() {
 			return state.completionDoc.Instance == 0 || state.service.IsCurrent(state.completionDoc, state.completionGeneration)
 		}
 		w.doc.OnDefinition = w.requestDefinition
-		w.publishSource(false)
+		w.language.service.Focus(uint64(w.docID) + 1)
+		w.syncSource(w.openDocument, nil)
 	}
 }
 
-func (w *Workbench) documentID(snapshot editor.SourceSnapshot) lsp.DocumentID {
-	return lsp.DocumentID{Path: w.doc.Path(), Instance: uint64(w.docID) + 1, Revision: snapshot.Revision()}
+func (e *openDocument) documentID(snapshot editor.SourceSnapshot) lsp.DocumentID {
+	return lsp.DocumentID{Path: e.doc.Path(), Instance: uint64(e.docID) + 1, Revision: snapshot.Revision()}
 }
 
-func (w *Workbench) publishSource(saved bool) {
+func (w *Workbench) closeSource(e *openDocument) {
+	a := &e.analysis
+	if service := w.language.service; service != nil && a.id.Instance != 0 {
+		service.CloseDocument(a.id)
+	}
+	a.diagnostics.stop()
+	e.doc.ClearServiceDiagnostics()
+	*a = documentAnalysis{}
+}
+
+func (w *Workbench) syncSource(e *openDocument, saved *saveResult) {
 	service := w.language.service
 	if service == nil {
 		return
 	}
-	if w.doc.Path() == "" || !w.doc.IsGo() {
-		service.Update(lsp.Document{})
+	path := e.doc.Path()
+	a := &e.analysis
+	eligible := strings.EqualFold(filepath.Ext(path), ".go") && service.ContainsPath(path)
+	paused := eligible && e.doc.Large()
+	if a.id.Instance != 0 && (a.id.Path != path || !eligible || paused) {
+		w.closeSource(e)
+	}
+	a.paused = paused
+	if !eligible || paused {
 		return
 	}
-	snapshot, committed := w.doc.SourceSnapshot()
-	if !committed {
-		return // native preedit never leaves the buffer
+	// Text is the committed buffer even if a save completes during preedit.
+	id := lsp.DocumentID{Path: path, Instance: uint64(e.docID) + 1, Revision: e.doc.Revision()}
+	if a.id != id {
+		a.diagnostics.stop()
+		e.doc.ClearServiceDiagnostics()
+		a.id = id
+	} else if saved == nil {
+		return
 	}
-	doc := lsp.Document{DocumentID: w.documentID(snapshot), Language: "go", Text: snapshot.Value}
-	if saved {
-		service.Saved(doc)
-	} else {
-		service.Update(doc)
+	if saved != nil && len(saved.draft.Value) <= document.MaxAnalysisBytes {
+		disk := id
+		disk.Revision = saved.revision
+		service.Saved(lsp.Document{DocumentID: disk, Language: "go", Text: saved.draft.Value})
+		if disk == id {
+			return
+		}
 	}
+	service.UpdateBuffer(lsp.Document{DocumentID: id, Language: "go", Text: e.doc.Text()}, e.doc.Dirty())
 }
 
 func (w *Workbench) requestCompletion(request editor.CompletionRequest) bool {
@@ -196,17 +235,30 @@ func (w *Workbench) wakeLanguage() {
 	if reply, ok := state.definition.poll(); ok {
 		w.applyDefinition(reply)
 	}
-	if state.appliedDoc.Instance != 0 && !service.HasConnection(state.generation) {
-		w.doc.ClearServiceDiagnostics()
-		state.appliedDoc = lsp.DocumentID{}
+	for _, e := range w.entries {
+		w.wakeDiagnostics(service, e)
 	}
-	snapshot, ok := w.doc.SourceSnapshot()
-	if !ok || !w.doc.IsGo() || w.doc.Path() == "" {
+}
+
+func (w *Workbench) wakeDiagnostics(service *lsp.Service, e *openDocument) {
+	a := &e.analysis
+	if a.id.Instance == 0 {
 		return
 	}
-	if publication, ok := service.DiagnosticsAfter(state.publication); ok && publication.Document == w.documentID(snapshot) {
-		state.publication = publication.Sequence
-		startWindowJob(&state.diagnostics, w.files.wake, func(context.Context) diagnosticReply {
+	if a.generation != 0 && !service.HasConnection(a.generation) {
+		e.doc.ClearServiceDiagnostics()
+		a.generation = 0
+	}
+	if e.doc.Composing() {
+		return
+	}
+	if publication, ok := service.DiagnosticsFor(a.id, a.publication); ok {
+		snapshot, ok := e.doc.SourceSnapshot()
+		if !ok || e.documentID(snapshot) != publication.Document {
+			return
+		}
+		a.publication = publication.Sequence
+		startWindowJob(&a.diagnostics, w.files.wake, func(context.Context) diagnosticReply {
 			items, err := golang.Diagnostics(publication, snapshot.Value)
 			batch := make([]editor.Diagnostic, 0, len(items))
 			for _, item := range items {
@@ -223,10 +275,10 @@ func (w *Workbench) wakeLanguage() {
 			return diagnosticReply{snapshot, publication, batch, err}
 		})
 	}
-	if reply, ok := state.diagnostics.poll(); ok && reply.err == nil {
+	if reply, ok := a.diagnostics.poll(); ok && reply.err == nil {
 		p := reply.publication
-		if service.IsCurrent(p.Document, p.Generation) && w.doc.SetServiceDiagnostics(reply.source, reply.batch) {
-			state.appliedDoc, state.generation = p.Document, p.Generation
+		if service.IsLatest(p) && e.doc.SetServiceDiagnostics(reply.source, reply.batch) {
+			a.generation = p.Generation
 		}
 	}
 }
@@ -252,12 +304,35 @@ func (w *Workbench) applyDefinition(reply definitionReply) {
 			continue
 		}
 		encoding := reply.result.Encoding
-		if sameFilePath(target.Path, w.doc.Path()) {
-			if offset, err := lsp.OffsetAt(reply.cursor.Source.Value, target.Position, encoding); err == nil && w.doc.RevealSource(reply.cursor.Source, offset) {
-				w.focusNext, w.files.status = editorPane, "Go definition: "+w.doc.Name()
-				return
+		// gopls positions for an open target refer to its overlay, not the
+		// disk file. In particular an unsaved declaration may not exist on disk.
+		var opened *openDocument
+		for _, e := range w.entries {
+			if sameFilePath(target.Path, e.doc.Path()) {
+				opened = e
+				break
 			}
-			continue
+		}
+		if opened != nil {
+			source, ok := opened.doc.SourceSnapshot()
+			if !ok {
+				continue
+			}
+			if opened.analysis.id.Instance == 0 && opened.doc.Dirty() {
+				continue
+			}
+			offset, err := lsp.OffsetAt(source.Value, target.Position, encoding)
+			if err != nil {
+				continue
+			}
+			w.switchDebugSource(opened.doc.Path(), opened.doc.DiskStamp(), func() {
+				w.tabs.keep(opened)
+				w.activate(opened)
+				if opened.doc.RevealSource(source, offset) {
+					w.files.status = "Go definition: " + opened.doc.Name()
+				}
+			})
+			return
 		}
 		w.runFile("Opening definition", func() fileResult {
 			// Check both the resolved target and the opened version before publishing.

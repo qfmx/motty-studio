@@ -52,6 +52,13 @@ func (s *Editor) drawSource(d *ui.DrawContext) {
 	snapshot.Caret = s.buffer.ByteOffset(s.buffer.Caret())
 	selection := s.buffer.Selection()
 	snapshot.SelectionStart, snapshot.SelectionEnd = s.buffer.ByteOffset(selection.Start), s.buffer.ByteOffset(selection.End)
+	if s.active != s {
+		s.followEdits()
+		snapshot.ShowCaret = false
+		snapshot.Caret = s.buffer.ByteOffset(s.selection.End)
+		snapshot.SelectionStart = s.buffer.ByteOffset(min(s.selection.Start, s.selection.End))
+		snapshot.SelectionEnd = s.buffer.ByteOffset(max(s.selection.Start, s.selection.End))
+	}
 	snapshot.ScrollbarID, snapshot.HorizontalScrollbarID = parts.At(verticalScrollPart), parts.At(horizontalScrollPart)
 
 	theme, canvas := d.Theme, d.Canvas
@@ -93,6 +100,12 @@ func (s *Editor) drawSource(d *ui.DrawContext) {
 	s.gutter = gfx.Rect{}
 	before := len(canvas.HitTexts())
 	s.code.Paint(canvas, *theme, d.Rect, snapshot)
+	if p := s.restoreScroll; p != nil {
+		s.restoreScroll = nil
+		s.code.SetScrollX(p.X)
+		s.code.SetScrollY(p.Y)
+		canvas.RequestFrame()
+	}
 	if composing || len(canvas.HitTexts()) == before {
 		return
 	}
@@ -158,6 +171,9 @@ func (s *Editor) foldSnapshot(parts gfx.Scope) ([]components.CodeEditorFoldRange
 }
 
 func (s *Editor) pointer(event gfx.PointerEvent) gfx.EventResult {
+	if event.Kind == gfx.PointerDown && s.OnActivate != nil {
+		s.OnActivate()
+	}
 	if result := s.code.Pointer(event); result.Handled {
 		return result
 	}

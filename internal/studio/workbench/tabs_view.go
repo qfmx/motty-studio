@@ -135,7 +135,7 @@ func (w *Workbench) tabBar() {
 		}
 		ui.Menu(button, &t.menu, func(items *ui.MenuItems) {
 			items.WidthRange(240, 240)
-			for _, action := range []struct{ id, label string }{{"keepTab", "Keep Open"}, {"closeOthers", "Close Other Tabs"}, {"closeAll", "Close All Tabs"}, {"reopenTab", "Reopen Closed Tab"}} {
+			for _, action := range []struct{ id, label string }{{"find", "Find"}, {"replace", "Replace"}, {"search", "Project Search"}, {"quick", "Quick Open"}, {"split", "Open in Other Group"}, {"moveView", "Move to Other Group"}, {"keepTab", "Keep Open"}, {"closeOthers", "Close Other Tabs"}, {"closeAll", "Close All Tabs"}, {"reopenTab", "Reopen Closed Tab"}} {
 				item := items.Item(action.label).Disabled(!w.commandEnabled(action.id))
 				if chord, ok := w.prefs.bindings[action.id]; ok {
 					item = item.Keys(chord.Modifiers, chord.name)

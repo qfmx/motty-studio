@@ -10,6 +10,7 @@ import (
 	"github.com/vivaui/viva/keymap"
 	"github.com/vivaui/viva/ui"
 	"motty/internal/studio/settings"
+	"motty/internal/studio/workspace"
 )
 
 type binding struct {
@@ -36,6 +37,7 @@ type preferences struct {
 // LoadPreferences runs before opening the window, never from the paint path.
 func (w *Workbench) LoadPreferences(dir string) {
 	w.prefs.profile = dir
+	w.restoreSession(loadSession(dir, workspace.Root{}, w.files.wake))
 	w.loadDebugBreakpoints()
 	p := &w.prefs
 	p.configFile, p.config = settings.Open(filepath.Join(dir, "settings.json"), settings.Config{Version: settings.Version}, w.files.wake)
@@ -44,6 +46,7 @@ func (w *Workbench) LoadPreferences(dir string) {
 }
 
 func (w *Workbench) ClosePreferences() error {
+	w.finishSession(w.cleanExit)()
 	p := &w.prefs
 	p.configFile.Close()
 	p.historyFile.Close()
@@ -112,6 +115,27 @@ func (w *Workbench) applyEditorPreferences() {
 func (w *Workbench) commandLabel(id string) string { return w.prefs.bindings[id].label }
 
 func (w *Workbench) shortcuts() {
+	if w.doc.Composing() {
+		return
+	}
+	if ui.Shortcut(ui.Alt, "f12") {
+		w.showTerminal()
+		return
+	}
+	if w.terminalFocused() {
+		return
+	}
+	if w.finder.open {
+		if ui.Shortcut(0, "f3") {
+			w.findStep(1)
+		}
+		if ui.Shortcut(ui.Shift, "f3") {
+			w.findStep(-1)
+		}
+	}
+	if ui.Shortcut(ui.Primary, `\`) {
+		w.command("split")
+	}
 	for _, cmd := range settings.Commands {
 		if chord, ok := w.prefs.bindings[cmd.ID]; ok && ui.Shortcut(chord.Modifiers, chord.name) {
 			w.command(cmd.ID)
@@ -134,7 +158,7 @@ func (w *Workbench) commandEnabled(id string) bool {
 		return !w.files.busy && w.tabs.current > 0
 	case "tabForward":
 		return !w.files.busy && w.tabs.current+1 < len(w.tabs.history)
-	case "closeProject":
+	case "search", "quick", "closeProject":
 		return !w.files.busy && w.folder.current != nil
 	case "toggleProject", "toggleTools", "focusProject", "focusEditor", "focusTools":
 		return true
@@ -149,6 +173,16 @@ func (w *Workbench) command(id string) {
 		return
 	}
 	switch id {
+	case "search", "quick":
+		ui.After(func() { w.startSearch(id == "quick") })
+	case "find", "replace":
+		ui.After(func() { w.startFind(id == "replace") })
+	case "terminal":
+		w.showTerminal()
+	case "split", "moveView":
+		ui.After(func() { w.otherGroup(id == "moveView") })
+	case "merge":
+		ui.After(w.mergeGroups)
 	case "focusProject":
 		w.layout.ProjectHidden = false
 		w.focusNext = projectPane

@@ -114,6 +114,8 @@ func (w *Workbench) addTab(opened document.Opened, preview bool) *openDocument {
 			continue
 		}
 		if !old.doc.Dirty() && old.writes.done == nil && old.writes.failure == nil {
+			w.forgetViews(old)
+			w.closeSource(old)
 			w.points.discard(old.doc.Path())
 			w.entries[i] = e
 			w.entries = slices.Delete(w.entries, len(w.entries)-1, len(w.entries))
@@ -145,6 +147,7 @@ func (w *Workbench) removeDocuments(items []*openDocument) {
 	closing := make(map[*openDocument]bool, len(items))
 	for _, e := range items {
 		closing[e] = true
+		w.files.conflicts = slices.DeleteFunc(w.files.conflicts, func(x *openDocument) bool { return x == e })
 	}
 	remaining := slices.DeleteFunc(slices.Clone(w.entries), func(e *openDocument) bool { return closing[e] })
 	next := w.openDocument
@@ -156,6 +159,8 @@ func (w *Workbench) removeDocuments(items []*openDocument) {
 	}
 	remove := func() {
 		for _, e := range items {
+			w.forgetViews(e)
+			w.closeSource(e)
 			if e.doc.Path() != "" || e == w.openDocument {
 				w.points.discard(e.doc.Path())
 			}
@@ -171,6 +176,7 @@ func (w *Workbench) removeDocuments(items []*openDocument) {
 			next = w.add(editor.NewUntitled())
 		}
 		w.activate(next)
+		w.draftsChanged()
 		w.files.status = "Documents closed"
 	}
 	if next == w.openDocument {

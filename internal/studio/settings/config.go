@@ -18,7 +18,10 @@ type Option struct {
 	Default   string
 }
 
+var GoTools = []string{"go", "gopls", "dlv"}
+
 var Options = []Option{
+	{"snapshots", "Draft snapshots", []string{"On", "Off"}, "On"},
 	{"theme", "Theme", []string{"System", "Light", "Dark"}, "System"},
 	{"fontSize", "Font size", sizes(10, 26), "14"},
 	{"tabWidth", "Tab width", sizes(1, 8), "4"},
@@ -38,6 +41,14 @@ type Command struct{ ID, Label, Default string }
 
 // Bindings use Ctrl as the portable primary modifier (Cmd on macOS).
 var Commands = []Command{
+	{"terminal", "Terminal", ""},
+	{"find", "Find", "Ctrl+F"},
+	{"replace", "Replace", "Ctrl+R"},
+	{"search", "Project Search", "Ctrl+Shift+F"},
+	{"quick", "Quick Open", "Ctrl+Shift+N"},
+	{"split", "Open in Other Group", ""},
+	{"moveView", "Move to Other Group", ""},
+	{"merge", "Merge Groups", ""},
 	{"settings", "Settings", "Ctrl+Alt+S"},
 	{"commands", "Search Commands", "Ctrl+Shift+A"},
 	{"recent", "Recent Projects", "Ctrl+Alt+O"},
@@ -72,7 +83,10 @@ type Config struct {
 }
 
 func (c Config) Effective(root string) Values {
-	out := Values{}
+	out := Values{"searchExclude": ""}
+	for _, id := range GoTools {
+		out[id] = ""
+	}
 	for _, o := range Options {
 		out[o.ID] = o.Default
 	}
@@ -83,14 +97,16 @@ func (c Config) Effective(root string) Values {
 	if root != "" {
 		maps.Copy(out, c.Projects[root])
 	}
-	// An existing profile may have assigned the new shortcut before tabs
-	// existed. Honor that binding rather than rejecting the whole profile.
-	_, user := c.User["reopenTab"]
-	_, project := c.Projects[root]["reopenTab"]
-	if !user && !project {
+	// Preserve pre-existing custom bindings when introducing new defaults.
+	for _, id := range []string{"reopenTab", "find", "replace", "search", "quick"} {
+		_, user := c.User[id]
+		_, project := c.Projects[root][id]
+		if user || project {
+			continue
+		}
 		for _, cmd := range Commands {
-			if cmd.ID != "reopenTab" && out[cmd.ID] == out["reopenTab"] {
-				out["reopenTab"] = ""
+			if cmd.ID != id && out[cmd.ID] == out[id] {
+				out[id] = ""
 				break
 			}
 		}
@@ -178,6 +194,13 @@ func (c Config) Validate() error {
 			}
 			delete(effective, opt.ID)
 		}
+		for _, id := range GoTools {
+			if v := effective[id]; v != "" && !validPath(v) {
+				return fmt.Errorf("%s must be an absolute path", id)
+			}
+			delete(effective, id)
+		}
+		delete(effective, "searchExclude")
 		used := make(map[string]string)
 		for _, cmd := range Commands {
 			value := effective[cmd.ID]

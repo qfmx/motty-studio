@@ -187,15 +187,16 @@ func (w *Workbench) wakeSaves() {
 			}
 			e.doc.MarkSaved(r.version, r.draft, r.revision)
 			w.savedBreakpoints(e, old, r.points)
-			if e == w.openDocument {
-				w.publishSource(!e.doc.Dirty())
-			}
+			w.syncSource(e, &r)
 			w.files.status = "Saved " + e.doc.Path()
 			if next != nil && next.revision != r.revision {
 				w.startSave(e, *next)
 			}
 		default:
 		}
+	}
+	if changed {
+		w.draftsChanged()
 	}
 	if changed && !w.saving() {
 		w.advanceBatch()
