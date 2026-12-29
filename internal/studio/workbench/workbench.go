@@ -50,10 +50,11 @@ func toolWithID(id string) tool {
 
 // Workbench lives on the window thread and hosts one active local document.
 type Workbench struct {
-	layout  Layout
-	project ui.SplitterState
-	main    ui.SplitterState
-	active  tool
+	layout      Layout
+	project     ui.SplitterState
+	main        ui.SplitterState
+	active      tool
+	problemList ui.ListState
 	documentTable
 	files     fileState
 	folder    projectState

@@ -126,6 +126,7 @@ func (w *Workbench) reload(e *openDocument) {
 				}
 				w.stopDebug()
 				w.points.discard(path)
+				w.closeSource(e)
 				w.tabs.forget(e, false)
 				w.nextID++
 				next := &openDocument{docID: w.nextID, doc: editor.Open(opened)}

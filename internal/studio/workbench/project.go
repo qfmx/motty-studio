@@ -157,6 +157,9 @@ func (w *Workbench) installProject(root workspace.Root) {
 	w.bpDisk = breakpointStorage{}
 	old, service := w.folder.current, w.language.service
 	w.unobserveSource()
+	for _, e := range w.entries {
+		w.closeSource(e)
+	}
 	w.stopDebug()
 	debug := w.debug
 	w.folder.current = nil

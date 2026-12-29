@@ -26,6 +26,7 @@ type documentTable struct {
 }
 
 type openDocument struct {
+	analysis       documentAnalysis
 	docID          int
 	displaySet     bool
 	doc            *editor.Editor
@@ -86,7 +87,6 @@ func (w *Workbench) activate(e *openDocument) {
 		return
 	}
 	w.unobserveSource()
-	w.doc.ClearServiceDiagnostics()
 	w.doc.SetExecutionLine(0)
 	w.doc.Detach()
 	if w.doc.Path() == "" {

@@ -118,7 +118,14 @@ func TestLanguageFollowsOpenCommittedEditsSaveAndNew(t *testing.T) {
 	shortcut(t, d, 's')
 	waitFile(t, w, d)
 	call()
+	original := w.openDocument
 	shortcut(t, d, 'n')
+	// An untitled tab changes only focus. Keep the original callable until
+	// the last tab for its URI actually closes.
+	if _, err := service.Call(t.Context(), original.analysis.id, "test/ping", nil); err != nil {
+		t.Fatal(err)
+	}
+	click(t, d, "Close tab 中文 source.go")
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		written, err := lsptest.Read(log)
@@ -153,7 +160,7 @@ func TestLanguageFollowsOpenCommittedEditsSaveAndNew(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("switch to untitled did not close the old document: %v", lifecycle)
+			t.Fatalf("closing a background tab did not close its overlay: %v", lifecycle)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

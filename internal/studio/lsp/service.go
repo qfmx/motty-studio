@@ -13,13 +13,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"motty/internal/studio/document"
 	"motty/internal/studio/toolprocess"
 )
 
 const (
 	maxRestarts  = 2
-	maxSyncQueue = 16
+	maxSyncQueue = 256 // extra lifecycle barriers beyond one snapshot per open file
 	initTimeout  = 5 * time.Second
 	writeTimeout = 3 * time.Second
 	stopTimeout  = time.Second
@@ -32,7 +31,7 @@ var (
 
 // Config opts in one explicitly trusted local workspace and executable. Args
 // are passed directly (no shell); Env adds tool-specific environment entries.
-// A Service is one workspace/language session and tracks Studio's active file.
+// A Service is one workspace/language session shared by its open files.
 type Config struct {
 	Command         string
 	Args            []string
@@ -58,14 +57,16 @@ type Document struct {
 
 // Status is a value snapshot. Failure details contain no protocol bodies.
 type Status struct {
-	Phase    string
-	Failure  string
-	Restarts int
+	Phase     string
+	Failure   string
+	Restarts  int
+	Documents int
 }
 
 type syncEvent struct {
-	doc  Document
-	save bool
+	doc   Document
+	save  bool
+	close bool
 }
 
 type synchronized struct {
@@ -106,18 +107,14 @@ type Service struct {
 	mu          sync.Mutex
 	changed     chan struct{}
 	status      Status
-	active      Document
-	docCtx      context.Context
-	cancelDoc   context.CancelFunc
-	startupSave Document
+	documents   map[string]*overlay
+	focused     uint64
+	syncing     bool
 	pending     []syncEvent
 	overflow    bool
 	generation  uint64
 	client      *client
 	caps        capabilities
-	advertised  synchronized // accept diagnostics sent before a write is acknowledged
-	sent        synchronized
-	latest      Publication
 	publication uint64
 }
 
@@ -157,7 +154,7 @@ func Start(ctx context.Context, config Config) (*Service, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Service{config: config, root: rootURI, ctx: ctx, cancel: cancel,
 		wake: make(chan struct{}, 1), done: make(chan struct{}), changed: make(chan struct{}), status: Status{Phase: "Idle"}}
-	s.docCtx, s.cancelDoc = context.WithCancel(ctx)
+	s.documents = make(map[string]*overlay)
 	go s.run()
 	return s, nil
 }
@@ -170,16 +167,10 @@ func (s *Service) Close() {
 func (s *Service) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.status
+	status := s.status
+	status.Documents = len(s.documents)
+	return status
 }
-
-// Update replaces the desired active snapshot. The zero Document closes it.
-// Paths outside the configured root are treated as closed, never sent.
-func (s *Service) Update(doc Document) { s.submit(doc, false) }
-
-// Saved queues didSave for the successful disk write, after the matching
-// didOpen/didChange. A different path/instance closes the old document first.
-func (s *Service) Saved(doc Document) { s.submit(doc, true) }
 
 // ContainsPath is a lexical workspace check for an already canonical path.
 func (s *Service) ContainsPath(path string) bool {
@@ -204,52 +195,6 @@ func withinRoot(root, path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
-func (s *Service) submit(doc Document, save bool) {
-	if doc.Instance == 0 || doc.Language == "" || len(doc.Text) > document.MaxAnalysisBytes || !s.ContainsPath(doc.Path) {
-		doc, save = Document{}, false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ctx.Err() != nil || s.status.Phase == "Failed" || (sameDocument(s.active, doc) && s.active.Revision > doc.Revision) {
-		return
-	}
-	if !sameDocument(s.active, doc) {
-		s.startupSave = Document{}
-	}
-	if s.active.DocumentID != doc.DocumentID {
-		s.cancelDoc()
-		s.docCtx, s.cancelDoc = context.WithCancel(s.ctx)
-		s.latest = Publication{}
-	} else if !save {
-		return
-	}
-	s.active = doc
-	if s.client == nil && save {
-		s.startupSave = doc
-	}
-	if s.client != nil && !s.overflow {
-		n := len(s.pending)
-		if n > 0 && !save && !s.pending[n-1].save && sameDocument(s.pending[n-1].doc, doc) {
-			s.pending[n-1].doc = doc
-		} else if n == maxSyncQueue {
-			// Losing a lifecycle barrier would desynchronize the server. Reset
-			// that session and reopen the latest snapshot instead.
-			s.overflow = true
-		} else {
-			s.pending = append(s.pending, syncEvent{doc, save})
-		}
-	}
-	s.signal()
-	select {
-	case s.wake <- struct{}{}:
-	default:
-	}
-}
-
-func sameDocument(a, b Document) bool {
-	return a.Instance == b.Instance && a.Path == b.Path && a.Language == b.Language
-}
-
 // signal broadcasts a state change to waiting callers. Hold mu.
 func (s *Service) signal() {
 	close(s.changed)
@@ -261,20 +206,23 @@ func (s *Service) signal() {
 // It must run off the UI thread. The result is rejected if the file changes,
 // is replaced, or the connection restarts before delivery.
 func (s *Service) Call(ctx context.Context, doc DocumentID, method string, params func(Encoding) any) (Result, error) {
+	key := pathKey(doc.Path)
 	for {
 		s.mu.Lock()
-		if s.status.Phase == "Failed" || s.ctx.Err() != nil ||
-			(s.client != nil && s.sent.id == doc && s.sent.uri == "") {
+		o := s.documents[key]
+		if s.status.Phase == "Failed" || s.ctx.Err() != nil || (o != nil && s.client != nil && o.sent.id == doc && o.sent.uri == "") {
 			s.mu.Unlock()
 			return Result{}, ErrNotReady
 		}
-		if doc.Instance == 0 || s.active.DocumentID != doc {
+		if o == nil || o.doc.DocumentID != doc {
 			s.mu.Unlock()
 			return Result{}, ErrStale
 		}
 		c, generation, encoding := s.client, s.generation, s.caps.Encoding
-		if c != nil && s.sent.id == doc && !s.overflow && c.err() == nil {
-			docCtx := s.docCtx
+		// B may request a symbol just added in A. Wait for all previously
+		// submitted notifications, not just B's own didChange.
+		if c != nil && o.sent.id == doc && !s.syncing && len(s.pending) == 0 && !s.overflow && c.err() == nil {
+			docCtx := o.ctx
 			s.mu.Unlock()
 			requestCtx, cancel := context.WithCancel(ctx)
 			stop := context.AfterFunc(docCtx, cancel)
@@ -331,23 +279,52 @@ func (s *Service) hasConnection(generation uint64) bool {
 func (s *Service) IsCurrent(doc DocumentID, generation uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return doc.Instance != 0 && s.active.DocumentID == doc && s.hasConnection(generation)
+	o := s.documents[pathKey(doc.Path)]
+	return o != nil && o.doc.DocumentID == doc && s.hasConnection(generation)
 }
 
+// Diagnostics returns the newest live publication across the workspace.
 func (s *Service) Diagnostics() (Publication, bool) { return s.DiagnosticsAfter(0) }
 
-// DiagnosticsAfter reads a newly published batch without copying it again on
-// unrelated window wakes. A copy is returned only for a newer live batch.
+// DiagnosticsAfter is the workspace-wide latest value, not a stream. Use
+// DiagnosticsFor to consume multiple documents independently.
 func (s *Service) DiagnosticsAfter(sequence uint64) (Publication, bool) {
 	s.mu.Lock()
-	p := s.latest
-	valid := p.Sequence > sequence && s.client != nil && s.client.err() == nil && s.ctx.Err() == nil && !s.overflow
+	var latest Publication
+	for _, o := range s.documents {
+		if o.latest.Sequence > latest.Sequence {
+			latest = o.latest
+		}
+	}
+	valid := latest.Sequence > sequence && s.hasConnection(latest.Generation)
 	s.mu.Unlock()
 	if !valid {
 		return Publication{}, false
 	}
+	latest.Diagnostics = slices.Clone(latest.Diagnostics)
+	return latest, true
+}
+
+// DiagnosticsFor uses a per-document cursor: one URI must never consume or
+// hide another URI's diagnostics when window invalidations are coalesced.
+func (s *Service) DiagnosticsFor(doc DocumentID, after uint64) (Publication, bool) {
+	s.mu.Lock()
+	o := s.documents[pathKey(doc.Path)]
+	if o == nil || o.latest.Document != doc || o.latest.Sequence <= after || !s.hasConnection(o.latest.Generation) {
+		s.mu.Unlock()
+		return Publication{}, false
+	}
+	p := o.latest
+	s.mu.Unlock()
 	p.Diagnostics = slices.Clone(p.Diagnostics)
 	return p, true
+}
+
+func (s *Service) IsLatest(p Publication) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	o := s.documents[pathKey(p.Document.Path)]
+	return o != nil && o.latest.Sequence == p.Sequence && o.doc.DocumentID == p.Document && s.hasConnection(p.Generation)
 }
 
 func (s *Service) onNotification(generation uint64, method string, params json.RawMessage) {
@@ -362,15 +339,18 @@ func (s *Service) onNotification(generation uint64, method string, params json.R
 	if json.Unmarshal(params, &note) != nil || len(note.Diagnostics) == 0 || note.Diagnostics[0] != '[' {
 		return
 	}
+	path, err := FilePath(note.URI)
+	if err != nil || len(note.Diagnostics) > 1<<20 {
+		return
+	}
 	s.mu.Lock()
-	current := s.advertised
-	if s.generation != generation || s.client == nil || current.id.Instance == 0 || current.id != s.active.DocumentID ||
-		!sameURI(note.URI, current.uri) || (note.Version != nil && *note.Version != current.version) {
+	o := s.documents[pathKey(path)]
+	if o == nil || !s.hasConnection(generation) || o.advertised.id != o.doc.DocumentID || o.advertised.uri == "" || (note.Version != nil && *note.Version != o.advertised.version) {
 		s.mu.Unlock()
 		return
 	}
 	s.publication++
-	s.latest = Publication{s.publication, current.id, generation, s.caps.Encoding, note.Diagnostics}
+	o.latest = Publication{s.publication, o.doc.DocumentID, generation, s.caps.Encoding, note.Diagnostics}
 	s.mu.Unlock()
 	s.reportStatus()
 }
@@ -380,7 +360,8 @@ func (s *Service) run() {
 		s.mu.Lock()
 		if s.ctx.Err() != nil {
 			s.status.Phase, s.status.Failure = "Stopped", ""
-			s.active, s.startupSave = Document{}, Document{}
+			s.pending = nil
+			clear(s.documents)
 		}
 		s.mu.Unlock()
 		close(s.done)
@@ -388,7 +369,7 @@ func (s *Service) run() {
 	for retries := 0; ; retries++ {
 		for {
 			s.mu.Lock()
-			active := s.active.Instance != 0
+			active := len(s.documents) > 0
 			s.mu.Unlock()
 			if s.ctx.Err() != nil {
 				return
@@ -410,9 +391,12 @@ func (s *Service) run() {
 		s.reportStatus()
 		err := s.runConnection(generation)
 		s.mu.Lock()
-		s.client, s.latest, s.sent, s.advertised = nil, Publication{}, synchronized{}, synchronized{}
+		s.client, s.syncing = nil, false
+		for _, o := range s.documents {
+			o.latest, o.sent, o.advertised = Publication{}, synchronized{}, synchronized{}
+		}
 		if s.ctx.Err() != nil || retries >= maxRestarts {
-			s.active, s.startupSave = Document{}, Document{}
+			clear(s.documents)
 		}
 		clear(s.pending)
 		s.pending, s.overflow = s.pending[:0], false
@@ -468,20 +452,12 @@ func (s *Service) runConnection(generation uint64) error {
 	}
 	s.mu.Lock()
 	s.client, s.caps = c, caps
-	if s.active.Instance != 0 {
-		if s.startupSave.Instance != 0 {
-			s.pending = append(s.pending, syncEvent{doc: s.startupSave, save: true})
-		}
-		if s.startupSave.DocumentID != s.active.DocumentID {
-			s.pending = append(s.pending, syncEvent{doc: s.active})
-		}
-		s.startupSave = Document{}
-	}
+	s.replay()
 	s.status.Phase, s.status.Failure = "Ready", ""
 	s.signal()
 	s.mu.Unlock()
 	s.reportStatus()
-	wire := wireDocument{service: s, c: c, caps: caps}
+	wire := wireSession{service: s, c: c, caps: caps, docs: make(map[string]wireDocument)}
 	for {
 		s.mu.Lock()
 		if s.ctx.Err() != nil {
@@ -501,9 +477,9 @@ func (s *Service) runConnection(generation uint64) error {
 		}
 		if len(s.pending) > 0 {
 			event := s.pending[0]
-			copy(s.pending, s.pending[1:])
-			s.pending[len(s.pending)-1] = syncEvent{}
-			s.pending = s.pending[:len(s.pending)-1]
+			s.pending[0] = syncEvent{}
+			s.pending = s.pending[1:]
+			s.syncing = true
 			s.mu.Unlock()
 			// Finish a notification already in flight (bounded by writeTimeout)
 			// so graceful shutdown can continue without retrying a partial frame.
@@ -513,6 +489,10 @@ func (s *Service) runConnection(generation uint64) error {
 			if err != nil {
 				return fmt.Errorf("synchronize LSP document: %w", err)
 			}
+			s.mu.Lock()
+			s.syncing = false
+			s.signal()
+			s.mu.Unlock()
 			continue
 		}
 		s.mu.Unlock()

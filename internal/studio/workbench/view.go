@@ -139,7 +139,21 @@ func (w *Workbench) statusBar() {
 			status = "No active project"
 		}
 		if w.language.service != nil {
-			ui.Text("LSP: active file only").FontSize(11).Muted()
+			info := w.language.service.Status()
+			label := fmt.Sprintf("LSP: %d Go files", info.Documents)
+			paused := 0
+			for _, e := range w.entries {
+				if e.analysis.paused {
+					paused++
+				}
+			}
+			if paused > 0 {
+				label += fmt.Sprintf(" · %d paused (>4 MiB)", paused)
+			}
+			if info.Phase == "Failed" {
+				label = "LSP: failed — see Services"
+			}
+			ui.Text(label).FontSize(11).Muted()
 		}
 		ui.Text(status).Grow(1).FontSize(11).Muted().Ellipsis().EllipsisTooltip(true)
 		if err := w.bpDisk.err(); err != nil {

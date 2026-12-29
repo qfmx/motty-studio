@@ -114,6 +114,7 @@ func (w *Workbench) addTab(opened document.Opened, preview bool) *openDocument {
 			continue
 		}
 		if !old.doc.Dirty() && old.writes.done == nil && old.writes.failure == nil {
+			w.closeSource(old)
 			w.points.discard(old.doc.Path())
 			w.entries[i] = e
 			w.entries = slices.Delete(w.entries, len(w.entries)-1, len(w.entries))
@@ -156,6 +157,7 @@ func (w *Workbench) removeDocuments(items []*openDocument) {
 	}
 	remove := func() {
 		for _, e := range items {
+			w.closeSource(e)
 			if e.doc.Path() != "" || e == w.openDocument {
 				w.points.discard(e.doc.Path())
 			}

@@ -107,6 +107,7 @@ func (s *Editor) Activate() bool {
 		return false
 	}
 	s.active = s
+	s.snapshot.ReadOnly = false // discard the prior frame’s transient operation lock
 	s.buffer.SetSelection(s.selection)
 	if s.languageName != s.name {
 		s.configureLanguage()

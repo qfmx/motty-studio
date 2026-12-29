@@ -18,7 +18,8 @@ import (
 
 // Opt in with an installed, pinned executable. This fixture has no external
 // dependencies, and tool caches/telemetry settings are isolated for the test.
-func TestGoplsWorkspace(t *testing.T) {
+func testedGopls(t *testing.T) string {
+	t.Helper()
 	path := os.Getenv("STUDIO_TEST_GOPLS")
 	if path == "" {
 		t.Skip("set STUDIO_TEST_GOPLS to the pinned gopls executable")
@@ -34,6 +35,11 @@ func TestGoplsWorkspace(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(version)) != "golang.org/x/tools/gopls "+golang.TestedVersion {
 		t.Fatalf("need gopls %s: %s (%v)", golang.TestedVersion, version, err)
 	}
+	return path
+}
+
+func TestGoplsWorkspace(t *testing.T) {
+	path := testedGopls(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +115,7 @@ func TestGoplsWorkspace(t *testing.T) {
 	// Wait for a new empty publish, not just the immediate UI invalidation.
 	waitLanguage(t, d, "gopls cleared repaired diagnostic", func() bool {
 		publication, ok := service.Diagnostics()
-		return ok && string(publication.Diagnostics) == "[]" && w.language.appliedDoc == publication.Document && len(w.doc.Problems()) == 0
+		return ok && string(publication.Diagnostics) == "[]" && w.analysis.id == publication.Document && w.analysis.generation == publication.Generation && w.analysis.publication == publication.Sequence && w.analysis.diagnostics.done == nil && len(w.doc.Problems()) == 0
 	}, service)
 	// Jump to a declaration that exists only in the unsaved buffer.
 	selectWord("_ = 1", 0, len("_ = 1"))
@@ -158,4 +164,63 @@ func waitLanguage(t *testing.T, d *app.Driver, reason string, ready func() bool,
 			t.Fatalf("timed out: %s (service = %+v)", reason, service.Status())
 		}
 	}
+}
+
+func TestST020GoplsCrossFileOverlay(t *testing.T) {
+	command := testedGopls(t)
+	root := docDir(t)
+	writeFile(t, filepath.Join(root, "go.mod"), "module example.invalid/overlays\n\ngo 1.27.0\n")
+	a, b := filepath.Join(root, "model.go"), filepath.Join(root, "consumer.go")
+	const model = "package demo\n"
+	const consumer = "package demo\nfunc use() { _ = Draft{}.Cro }\n"
+	writeFile(t, a, model)
+	writeFile(t, b, consumer)
+	w, d := openWorkbench(t, DefaultLayout())
+	cfg := golang.Config(command, root)
+	cfg.Wake = w.files.wake
+	cfg.Env = append(cfg.Env, "GOENV=off", "GOWORK=off")
+	s, err := lsp.Start(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	w.AttachLanguage(s)
+	openPointFile(t, w, d, b)
+	second := w.openDocument
+	openPointFile(t, w, d, a)
+	first := w.openDocument
+	if err := d.SelectText(len(model), len(model)); err != nil {
+		t.Fatal(err)
+	}
+	typeString(t, d, "// 尚未保存🙂\ntype Draft struct { CrossFileField int }\n")
+	click(t, d, "Tab consumer.go")
+	caret := strings.Index(consumer, "Cro") + 3
+	if err := d.SelectText(caret, caret); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Key(gfx.KeySpace, gfx.ModifierControl); err != nil {
+		t.Fatal(err)
+	}
+	waitLanguage(t, d, "completion from an unsaved sibling", func() bool { _, ok := hit(d, "CrossFileField"); return ok }, s)
+	click(t, d, "CrossFileField")
+	if !strings.Contains(w.doc.Text(), "Draft{}.CrossFileField") || !second.doc.Dirty() {
+		t.Fatal(w.doc.Text())
+	}
+	if err := d.SelectText(caret, caret); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Key(gfx.KeyF12, 0); err != nil {
+		t.Fatal(err)
+	}
+	waitLanguage(t, d, "definition in the unsaved sibling", func() bool { return w.openDocument == first }, s)
+	want := utf8.RuneCountInString(first.doc.Text()[:strings.Index(first.doc.Text(), "CrossFileField")])
+	if state := d.Snapshot().Editor; state == nil || state.Selection[1] != want || !w.doc.Dirty() || len(w.entries) != 3 {
+		t.Fatalf("wrong overlay/position: %+v, want %d", state, want)
+	}
+	click(t, d, "Back")
+	if w.openDocument != second || !w.doc.Dirty() || s.Status().Documents != 2 || s.Status().Restarts != 0 {
+		t.Fatal("draft or session lost", s.Status())
+	}
+	expectFile(t, a, model)
+	expectFile(t, b, consumer)
 }

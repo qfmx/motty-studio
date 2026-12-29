@@ -33,13 +33,19 @@ func TestST014GoplsRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	uri, err := FileURI(path)
-	if err != nil {
+	doc := Document{DocumentID{path, 1, 0}, "go", disk}
+	siblingPath := filepath.Join(root, "sibling.go")
+	const siblingDisk = "package main\n"
+	if err := os.WriteFile(siblingPath, []byte(siblingDisk), 0600); err != nil {
 		t.Fatal(err)
 	}
-	doc := Document{DocumentID{path, 1, 0}, "go", disk}
-	symbols := func() Result {
+	sibling := Document{DocumentID{siblingPath, 2, 1}, "go", siblingDisk + "var otherDraft = 6\n"}
+	symbols := func(doc Document) Result {
 		t.Helper()
+		uri, err := FileURI(doc.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
 		result, err := s.Call(ctx, doc.DocumentID, "textDocument/documentSymbol", func(Encoding) any {
@@ -51,11 +57,12 @@ func TestST014GoplsRecovery(t *testing.T) {
 		return result
 	}
 	s.Update(doc)
-	initial := symbols()
+	initial := symbols(doc)
+	s.Update(sibling)
 	doc.Revision++
 	doc.Text += "// 中文🙂e\u0301\nvar onlyInMemory = 5\n"
 	s.Update(doc)
-	if !strings.Contains(string(symbols().Value), "onlyInMemory") {
+	if !strings.Contains(string(symbols(doc).Value), "onlyInMemory") {
 		t.Fatal("gopls did not see the draft before the interruption")
 	}
 	// Close only this service's owned process, never another running gopls.
@@ -66,7 +73,14 @@ func TestST014GoplsRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "new gopls generation", func() bool { return s.Status().Restarts == 1 })
-	recovered := symbols()
+	recovered := symbols(doc)
+	other := symbols(sibling)
+	if other.Generation != recovered.Generation || !strings.Contains(string(other.Value), "otherDraft") {
+		t.Fatal("sibling overlay lost after restart")
+	}
+	if data, err := os.ReadFile(siblingPath); err != nil || string(data) != siblingDisk {
+		t.Fatal("recovery wrote to sibling file", err)
+	}
 	if recovered.Generation == initial.Generation || !strings.Contains(string(recovered.Value), "onlyInMemory") || s.HasConnection(initial.Generation) {
 		t.Fatalf("unsaved overlay not restored by new process: %v", s.Status())
 	}
